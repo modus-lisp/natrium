@@ -75,7 +75,7 @@ embarrassingly parallel: ~242k verify/s aggregate at 64 threads (see
 
 ```
 secp256k1-fast.asd
-run-tests.sh                     ; one-command load + self-test (exits non-zero on failure)
+bin/test                         ; one-command load + self-test (exits non-zero on failure)
 src/ packages.lisp
      sha256.lisp hmac.lisp        ; self-contained hashing
      field.lisp scalar.lisp      ; F_p / F_n — portable reference + oracle
@@ -114,17 +114,19 @@ or by pushing the repo dir onto the central registry from the REPL:
 (asdf:load-system "secp256k1-fast")
 ```
 
-Run the test suite — the one-command runner at the repo root loads the system and
-runs the self-tests, exiting non-zero on any failure:
+Run the test suite — `bin/test` loads the system and runs the self-tests, exiting
+non-zero on any failure (a few seconds):
 
 ```sh
-./run-tests.sh
+bin/test
+# secp256k1-fast: every test passed
 ```
 
-Equivalently, from a REPL / `--eval`:
+It is a Lisp file that runs on `$LISP` (default `sbcl`): `LISP=modus bin/test`. It finds
+natrium checked out beside this repo. Equivalently, in a running image:
 
-```sh
-sbcl --eval '(asdf:test-system "secp256k1-fast")'
+```lisp
+(asdf:test-system "secp256k1-fast")
 ```
 
 The benchmark (`(secp256k1-fast.test:bench)`) and the multicore verify test
@@ -146,8 +148,7 @@ loaded.
   against Bitcoin Core's compiled `libbitcoinkernel`. (cl-consensus now re-exports
   *this* crypto, so the cross-check is a self-consistency smoke test; the real
   Bitcoin Core differential lives in cl-consensus's regression suite. This check
-  needs the sibling cl-consensus repo loadable and is **not** part of the default
-  `run-tests.sh`.)
+  needs the sibling cl-consensus repo loadable and is **not** part of `bin/test`.)
 
 ## Done
 

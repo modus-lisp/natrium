@@ -25,13 +25,20 @@ jobs:
           - { arch: arm64,  runner: ubuntu-24.04-arm,   sbcl: "2.5.6" }
     name: test (${{ matrix.arch }}, sbcl ${{ matrix.sbcl }})
     runs-on: ${{ matrix.runner }}
+    # A hang is a failure, not a 6-hour run.  15 minutes where SBCL comes from apt; the
+    # pinned legs build SBCL from source first, which takes most of a quarter hour alone.
+    timeout-minutes: ${{ matrix.sbcl == 'apt' && 15 || 45 }}
+    # The Lisp every step and every bin/ command runs on.  (The from-source build below
+    # names sbcl itself: it is building SBCL, and its host compiler has to be one.)
+    env:
+      LISP: sbcl
     steps:
       - uses: actions/checkout@v4
         with:
           path: secp256k1-fast
 
       # The secret-key paths take natrium (hashing, HMAC) and its gossamer (keys in
-      # memory the collector never moves); run-tests.sh finds natrium beside us.
+      # memory the collector never moves); bin/test finds natrium beside us.
       - name: Sibling checkout
         run: git clone --depth 1 -q https://github.com/modus-lisp/natrium.git natrium
 
@@ -58,9 +65,13 @@ jobs:
           sudo sh install.sh
           hash -r
 
-      - name: Which SBCL
-        run: sbcl --version
+      - name: Which Lisp
+        run: $LISP --version
 
-      - name: Run test suite
+      # NO QUICKLISP STEP: natrium, the one dependency, is an org repo and has none of
+      # its own.  If an .asd gains a third-party library, add the step as cl-nostr's
+      # gates.yml has it (installed with retries) and list the library there.
+
+      - name: Tests
         working-directory: secp256k1-fast
-        run: ./run-tests.sh
+        run: bin/test
