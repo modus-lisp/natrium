@@ -8,15 +8,23 @@ on: [push, pull_request]
 jobs:
   gates:
     runs-on: ubuntu-latest
+    # A hang is a failure, not a 6-hour run.
+    timeout-minutes: 15
+    # The Lisp every step and every bin/ command runs on.
+    env:
+      LISP: sbcl
     steps:
       - uses: actions/checkout@v4
         with:
+          path: natrium
           submodules: recursive
+
       - name: Install SBCL
         run: sudo apt-get update -qq && sudo apt-get install -y -qq sbcl
+
+      # No Quicklisp: natrium depends on nothing outside itself.  bin/test roots ASDF at
+      # the checkout's parent, so the gate tests the code in front of it rather than
+      # whatever a local-projects symlink happens to point at.
       - name: Tests
-        # The tree is rooted at THIS checkout, so the gate tests the code in front of
-        # it rather than whatever a local-projects symlink happens to point at.
-        env:
-          CL_SOURCE_REGISTRY: '(:source-registry (:tree "${{ github.workspace }}/") :inherit-configuration)'
-        run: sbcl --non-interactive --eval '(require :asdf)' --eval '(asdf:test-system "natrium")'
+        working-directory: natrium
+        run: bin/test

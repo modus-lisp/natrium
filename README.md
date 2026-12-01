@@ -148,8 +148,14 @@ Standard Noise vectors for a generic suite would give this module its own gate.
 ## Running the tests
 
 ```sh
-./run-tests.sh          # or: sbcl ... (asdf:test-system "natrium")
+bin/test                # (asdf:test-system "natrium"); about five seconds
+# natrium: every test passed
 ```
+
+It runs the published vectors, the Wycheproof edge cases, the secret-memory checks
+and the SHA-1 / RIPEMD-160 / SHA3 / MD5 / base64 vectors, and, when Quicklisp can load
+ironclad, a randomized differential against it.  `bin/test` is a Lisp file that runs
+on `$LISP` (default `sbcl`): `LISP=modus bin/test`.
 
 MIT. Research / educational; **not audited** — do not protect real keys with
 this without an independent side-channel review.

@@ -51,8 +51,13 @@
 
 (defsystem "natrium/test"
   :description "Correctness tests against published vectors: FIPS 180-4 SHA-256 /
-                SHA-512 and RFC 4231 HMAC-SHA256 / HMAC-SHA512."
+                SHA-512, RFC 4231 HMAC-SHA256 / HMAC-SHA512, Wycheproof edge cases,
+                and SHA-1 / RIPEMD-160 / SHA3 / MD5 / SHAKE256 / base64."
   :depends-on ("natrium")
   :serial t
-  :components ((:module "test" :components ((:file "gossamer-test") (:file "test"))))
-  :perform (test-op (o c) (uiop:symbol-call '#:natrium.test '#:run-all)))
+  :components ((:module "test" :components ((:file "gossamer-test") (:file "test")
+                                            (:file "digests-test"))))
+  ;; Each RUN signals an error on a failure: test-op ignores what PERFORM returns.
+  :perform (test-op (o c) (uiop:symbol-call '#:natrium.test '#:run-all)
+                          (uiop:symbol-call '#:natrium.test '#:run-wycheproof)
+                          (uiop:symbol-call '#:natrium.digests-test '#:run)))
