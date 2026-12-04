@@ -20,7 +20,7 @@
   (:export
    ;; hashing
    #:sha1 #:sha1-init #:sha1-update #:sha1-final #:sha1-copy-state #:md5 #:md4 #:hmac-md5 #:ripemd160 #:hash160
-   #:sha3-256 #:shake256 #:make-sha3-256-state #:make-shake256-state #:sha3-update #:sha3-final #:sha3-copy-state
+   #:sha3-256 #:shake256 #:keccak256 #:make-keccak256-state #:make-sha3-256-state #:make-shake256-state #:sha3-update #:sha3-final #:sha3-copy-state
    #:sha256 #:sha384 #:sha512
    #:sha256-into #:sha384-into #:sha512-into
    #:with-sha256 #:with-sha384 #:with-sha512 #:sha256-update #:sha512-update

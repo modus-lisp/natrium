@@ -29,7 +29,9 @@
                ("md5 80"      natrium:md5 "12345678901234567890123456789012345678901234567890123456789012345678901234567890" "57edf4a22be3c955ac49da2e2107b67a")
                ("sha3 empty"  natrium:sha3-256 "" "a7ffc6f8bf1ed76651c14756a061d662f580ff4de43b49fa82d80a4b80f8434a")
                ("sha3 abc"    natrium:sha3-256 "abc" "3a985da74fe225b2045c172d6bd390bd855f086e3e9d525b46bfe24511431532")
-               ("sha3 448"    natrium:sha3-256 "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq" "41c0dba2a9d6240849100376a8235e2c82e1b9998a999e21db32dd97496d3376")))
+               ("sha3 448"    natrium:sha3-256 "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq" "41c0dba2a9d6240849100376a8235e2c82e1b9998a999e21db32dd97496d3376")
+               ("keccak empty" natrium:keccak256 "" "c5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470")
+               ("keccak abc"  natrium:keccak256 "abc" "4e03657aea45a94fc7d47ba826c8d667c0d1e6e33a64a036ec44f58fa12d6c45")))
     (destructuring-bind (name fn msg want) v (check name (hex (funcall fn (bytes msg))) want)))
   (check "sha1 1M a"  (hex (natrium:sha1 *million-a*)) "34aa973cd4c4daa4f61eeb2bdbad27316534016f")
   ;; streaming: the same million a's fed in uneven pieces that straddle block edges,

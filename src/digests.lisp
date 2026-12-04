@@ -379,7 +379,7 @@
             (svref hi 0) (logxor (svref hi 0) (svref +keccak-rc-hi+ round))))))
 
 ;;; The sponge, streaming: absorb any number of pieces, then pad with SUFFIX (#x06 for
-;;; SHA-3, #x1F for SHAKE) and squeeze.  SHA3-COPY-STATE forks a running hash, which Tor's
+;;; SHA-3, #x1F for SHAKE, #x01 for the original Keccak) and squeeze.  SHA3-COPY-STATE forks a running hash, which Tor's
 ;;; relay digests need.
 (defstruct (sha3-state (:conc-name %k-) (:constructor %make-sha3-state (rate suffix outlen)))
   (lo (make-array 25 :initial-element 0)) (hi (make-array 25 :initial-element 0))
@@ -399,6 +399,9 @@
 
 (defun make-sha3-256-state () "A fresh streaming SHA3-256." (%make-sha3-state 136 #x06 32))
 (defun make-shake256-state () "A fresh streaming SHAKE256." (%make-sha3-state 136 #x1f nil))
+(defun make-keccak256-state ()
+  "A fresh streaming Keccak-256: the pre-FIPS padding (#x01) Ethereum and OpenTimestamps use."
+  (%make-sha3-state 136 #x01 32))
 
 (defun sha3-update (st data &optional (start 0) (end (length data)))
   "Absorb DATA[START, END) into the SHA-3 / SHAKE state ST.  Returns ST."
@@ -436,6 +439,11 @@
 (defun sha3-256 (msg)
   "SHA3-256 (FIPS 202) of the byte vector MSG: a fresh 32-byte vector."
   (sha3-final (sha3-update (make-sha3-256-state) msg)))
+
+(defun keccak256 (msg)
+  "Keccak-256 of MSG, as Ethereum and OpenTimestamps define it: SHA3-256 before FIPS 202
+   changed the padding.  A fresh 32-byte vector."
+  (sha3-final (sha3-update (make-keccak256-state) msg)))
 
 (defun shake256 (msg nbytes)
   "SHAKE256 (FIPS 202) of MSG: NBYTES of output."
