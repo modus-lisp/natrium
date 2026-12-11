@@ -454,7 +454,10 @@
 
 (defun ibz-invmod (a m)
   "The inverse of A modulo the positive M in [0, M), or NIL.  M's container is
-   read over the operands' common width, hidden limbs included, as in Rust."
+   read over the operands' common width, hidden limbs included, as in Rust:
+   for an M made from a negative by IBZ-MOD2EXP or a narrowing set-bound, and
+   a wider A, the result can be wrong (a non-inverse, or NIL).  Deliberately
+   copied; see UPSTREAM-NOTES.md before changing it."
   (let* ((n (max (ibz-bitlen a) (ibz-bitlen m))) (l (%nl n))
          (a-neg (ibz-neg-mask a)) cu cv)
     (let ((u (%lehmer-run (abs (ibz-value a)) (%raw m) l
