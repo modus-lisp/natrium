@@ -62,7 +62,7 @@ incrementally, per arch, without touching the crypto above it.
 | X25519 | RFC 7748 (§5.2 incl. 1000×, §6.1 DH) |
 | Ed25519 | RFC 8032 §7.1 (+ forgery/wrong-msg reject) |
 | BLAKE3 (hash, keyed hash, derive-key, XOF) | official test-vector inputs, outputs from the reference `blake3` crate (+ streaming, copy-state) |
-| secp256k1 (`natrium/secp256k1`, was secp256k1-fast): BIP340 Schnorr, ECDSA (RFC 6979), ECDH; limb backends on SBCL x86-64/arm64 VOPs and modus's `%MUL-SPLIT` | BIP340 vectors, ECDSA round trips, field/curve laws, each limb backend against the portable oracle (`secp256k1/README.md`) |
+| secp256k1 (`natrium/secp256k1`, was secp256k1-fast): BIP340 Schnorr, ECDSA (RFC 6979), ECDH; limb backends on SBCL x86-64/arm64 VOPs, modus's `%MUL-SPLIT` (64-bit) and `MUL26LO/HI` (32-bit) | BIP340 vectors, ECDSA round trips, field/curve laws, each limb backend against the portable oracle (`secp256k1/README.md`) |
 | SQIsign round 3, level I (`natrium/sqisign`, in progress): field, curves, isogenies, pairings, 2D theta chains, **verify** (incl. 176-byte compressed signatures), signing-side integers + RNG | layer-by-layer vectors from sqisign-rs / sqisign-verify 0.6.1 (`test/sqisign-oracle`), incl. real signatures and tampered rejects; reference backend, NOT constant-time; keygen/sign not yet ported |
 
 **Systems.** `natrium/core` is the hashing floor alone (SHA-2, HMAC, HKDF, entropy, the

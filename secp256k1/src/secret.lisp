@@ -105,8 +105,8 @@ Every branch depends on bit positions only, never on the values."
           (incf got take) (incf bit take)))
       (setf (aref dst k) val))))
 
-(defun %sw->fe! (fe w) (%repack! fe 52 w 32 256))
-(defun %fe->sw! (w fe) (%repack! w 32 fe 52 256))
+(defun %sw->fe! (fe w) (%repack! fe +limb-bits+ w 32 256))
+(defun %fe->sw! (w fe) (%repack! w 32 fe +limb-bits+ 256))
 )
 
 ;;; ---------------------------------------------------------------------------

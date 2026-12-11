@@ -235,18 +235,18 @@ arithmetic is on fixnums (|diff| < 2^33), so it never conses a bignum."
 
 #+modus-mul-split
 (defun %ct-scalar-reduce (k)
-  "K mod n for 0 <= K < 2^256, as an FE (5x52 limbs), branch-free in K: D = K-n
-with a signed borrow rippled through the limbs, then keep K iff D < 0.  Every
-intermediate is a fixnum."
+  "K mod n for 0 <= K < 2^256, as an FE (+NLIMBS+ fixnum limbs), branch-free in K:
+D = K-n with a signed borrow rippled through the limbs, then keep K iff D < 0.
+Every intermediate is a fixnum."
   (let* ((kf (i->fe (+ k *ct-2^256*)))   ; low 256 bits = K; see *CT-2^256*
-         (nf *ct-n-limbs*) (out (mkfe)) (c 0) (d (mkfe)))
-    (dotimes (i 5)
+         (nf *ct-n-limbs*) (out (mkfe)) (c 0) (d (mkfe)) (top (1- +nlimbs+)))
+    (dotimes (i +nlimbs+)
       (let ((x (+ (- (svref kf i) (svref nf i)) c)))
-        (if (< i 4)
-            (setf c (ash x -52) (svref d i) (logand x +m52+))
+        (if (< i top)
+            (setf c (ash x (- +limb-bits+)) (svref d i) (logand x +limb-mask+))
             (setf (svref d i) x))))
-    (let ((mask (ash (svref d 4) -62)))  ; all-ones iff K < n
-      (dotimes (i 5 out)
+    (let ((mask (ash (svref d top) -62)))  ; all-ones iff K < n
+      (dotimes (i +nlimbs+ out)
         (setf (svref out i)
               (logxor (svref d i) (logand mask (logxor (svref kf i) (svref d i)))))))))
 
@@ -268,11 +268,19 @@ intermediate is a fixnum."
 
 #+modus-mul-split
 (defun %ct-fe-nibbles (kf)
-  "The 64 base-16 digits of the 5x52-limb scalar KF (index = window number).  A
-52-bit limb holds exactly 13 nibbles, so no digit straddles two limbs."
+  "The 64 base-16 digits of the scalar KF in +LIMB-BITS+-bit limbs (index = window
+number).  A 52-bit limb holds exactly 13 nibbles; a 26-bit limb holds 6.5, so a
+digit may take its high bits from the next limb.  Which limbs and shifts depends
+on the window number only."
   (let ((d (make-array 64 :element-type 'fixnum)))
     (dotimes (w 64 d)
-      (setf (aref d w) (logand (ash (svref kf (floor w 13)) (* -4 (mod w 13))) 15)))))
+      (multiple-value-bind (li off) (floor (* 4 w) +limb-bits+)
+        (setf (aref d w)
+              (logand (logior (ash (svref kf li) (- off))
+                              (if (and (> (+ off 4) +limb-bits+) (< (1+ li) +nlimbs+))
+                                  (ash (svref kf (1+ li)) (- +limb-bits+ off))
+                                  0))
+                      15))))))
 
 (defun %ct-point-table (p)
   "Per-call table T[i] = i*P, i = 0..15, projective, as a simple-vector of 48
@@ -306,14 +314,14 @@ limb ANDed with mask = all-ones iff i = DIGIT.  No secret-indexed access."
 #+modus-mul-split
 (defun %ct-select-tab (tab digit sx sy sz)
   "Constant-time (sx:sy:sz) <- TAB entry DIGIT, as on SBCL; the mask is the fixnum
--1 (all ones over a 52-bit limb) or 0."
-  (declare (type simple-vector tab) (type (simple-array t (5)) sx sy sz))
+-1 (all ones over a limb) or 0."
+  (declare (type simple-vector tab) (type fe sx sy sz))
   (fill sx 0) (fill sy 0) (fill sz 0)
   (dotimes (i 16)
     (let ((m (- (%ct-eq i digit)))
           (ex (svref tab (* 3 i))) (ey (svref tab (+ (* 3 i) 1))) (ez (svref tab (+ (* 3 i) 2))))
-      (declare (type (simple-array t (5)) ex ey ez))
-      (dotimes (l 5)
+      (declare (type fe ex ey ez))
+      (dotimes (l +nlimbs+)
         (setf (svref sx l) (logior (svref sx l) (logand m (svref ex l)))
               (svref sy l) (logior (svref sy l) (logand m (svref ey l)))
               (svref sz l) (logior (svref sz l) (logand m (svref ez l)))))))

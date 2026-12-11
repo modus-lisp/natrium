@@ -200,7 +200,8 @@ those shapes when the old integer path is used (positive control)."
     #+(or (and sbcl (or x86-64 arm64)) modus-mul-split)
     (progn
       (format t "== limb field backend (~a) ==~%"
-              #+modus-mul-split "modus 5x52, %mul-split"
+              #+(and modus-mul-split (not modus-limb26)) "modus 5x52, %mul-split"
+              #+modus-limb26 "modus 10x26, mul26lo/hi"
               #+(and sbcl x86-64) "x86-64 VOPs" #+(and sbcl arm64 (not x86-64)) "arm64 VOPs")
       (let ((p secp:*secp256k1-p*) (om (secp::mkfe)) (oa (secp::mkfe)) (os (secp::mkfe))
             (mok t) (aok t) (sok t))
@@ -235,9 +236,14 @@ those shapes when the old integer path is used (positive control)."
       ;; Values a weakly reduced element can hold that a canonical one cannot.
       #+modus-mul-split
       (let* ((p secp:*secp256k1-p*) (ok t)
-             (top (vector #xFFFFFFFFFFFFF #xFFFFFFFFFFFFF #xFFFFFFFFFFFFF #xFFFFFFFFFFFFF
-                          #x1000000000000))   ; the largest weak element, 2^256+2^208-1
-             (topv (+ (ash 1 256) (ash 1 208) -1)))
+             ;; the largest weak element: every limb full, the top one 2^(its width)
+             ;; -- 2^256+2^208-1 in 5x52, 2^256+2^234-1 in 10x26
+             (nl secp::+nlimbs+) (lb secp::+limb-bits+)
+             (top (let ((v (secp::mkfe)))
+                    (dotimes (i nl v)
+                      (setf (svref v i) (if (< i (1- nl)) secp::+limb-mask+
+                                            (ash 1 (- 256 (* lb (1- nl)))))))))
+             (topv (+ (ash 1 256) (ash 1 (* lb (1- nl))) -1)))
         (dolist (x (list 0 1 (1- p) p (1+ p) (- (ash 1 256) 1) (random p)))
           (let ((fx (secp::i->fe x)) (o (secp::mkfe)))
             (secp::fmul! o fx top) (unless (= (secp::f->i o) (mod (* x topv) p)) (setf ok nil))
@@ -246,7 +252,7 @@ those shapes when the old integer path is used (positive control)."
             (secp::fsub! o top fx) (unless (= (secp::f->i o) (mod (- topv x) p)) (setf ok nil))
             (secp::fadd! o top top) (unless (= (secp::f->i o) (mod (* 2 topv) p)) (setf ok nil))
             (unless (eq (secp::fzero? fx) (zerop (mod x p))) (setf ok nil))))
-        (check "field ops at the weak-form limits (incl. p, 2^256-1, 2^256+2^208-1)" ok t))
+        (check "field ops at the weak-form limits (incl. p, 2^256-1, the largest weak element)" ok t))
       ;; The Montgomery product mod n itself, through CT-NMUL (a*b mod n).
       (let ((n secp:*secp256k1-n*) (ok t))
         (dolist (pair (list* (cons 0 0) (cons 1 1) (cons (1- n) (1- n)) (cons (1- n) 1)

@@ -38,6 +38,9 @@
 
 (in-package #:secp256k1-fast)
 
+(defconstant +nlimbs+ 5)
+(defconstant +limb-bits+ 52)
+(defconstant +limb-mask+ #xFFFFFFFFFFFFF "2^52 - 1.")
 (defconstant +m52+ #xFFFFFFFFFFFFF "2^52 - 1.")
 (defconstant +m48+ #xFFFFFFFFFFFF "2^48 - 1.")
 (defconstant +fe-c+ #x1000003D1 "2^256 mod p.")

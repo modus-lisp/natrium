@@ -1,5 +1,12 @@
 ;;;; natrium.asd
 
+;;; secp256k1's limb width on modus follows the fixnum: 5x52 limbs where a fixnum is
+;;; 62 bits, 10x26 (MUL26LO/HI) where it is 31 (i386, arm32, ppc32, riscv32, 68k).
+;;; :IF-FEATURE is read when ASDF plans, before any source loads, so the feature is
+;;; set here.
+#+modus
+(when (< most-positive-fixnum (expt 2 40)) (pushnew :modus-limb26 *features*))
+
 (defsystem "natrium/gossamer"
   :description "Memory the collector never moves, for secrets: fixed buffers, a pool of
                 scratch, CHECK-FIXED, WIPE.  SBCL static vectors; on modus a locked,
@@ -103,7 +110,8 @@
                  (:file "field-vops-x86-64"  :if-feature (:and :sbcl :x86-64))
                  (:file "field-vops-aarch64" :if-feature (:and :sbcl :arm64))
                  (:file "fe-sbcl" :if-feature (:and :sbcl (:or :x86-64 :arm64)))
-                 (:file "fe-modus" :if-feature :modus-mul-split)
+                 (:file "fe-modus" :if-feature (:and :modus-mul-split (:not :modus-limb26)))
+                 (:file "fe-modus26" :if-feature :modus-limb26)
                  (:file "field-limb" :if-feature (:or (:and :sbcl (:or :x86-64 :arm64))
                                                       :modus-mul-split))
                  ;; constant-time k*G for secret scalars (overrides the portable

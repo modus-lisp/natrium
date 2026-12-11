@@ -64,6 +64,14 @@ trusting a black-box FFI to libsecp.
   the field — the point arithmetic, GLV, wNAF, the constant-time paths — is the
   same code on both Lisps. On modus: Schnorr verify ≈ 3 ms, sign ≈ 6 ms (it was
   ~300 / ~440 ms on the portable bignum code).
+- **32-bit modus** (i386, arm32, ppc32, riscv32, 68k) has a 31-bit fixnum, so a
+  52-bit limb is a bignum there too and `%MUL-SPLIT` falls back to bignum code.
+  **`src/fe-modus26.lisp`** is the same interface on **10x26-bit limbs** —
+  libsecp256k1's `field_10x26` — over modus's `MUL26LO` / `MUL26HI` intrinsics
+  (one 32x32→64 multiply each), with the same R = 2^260 for the Montgomery
+  product. `natrium.asd` picks it by fixnum width (feature `:modus-limb26`).
+  On i386 modus under qemu-user: Schnorr sign 10.2 s → 0.21 s, verify
+  3.4 s → 0.09 s.
 - **`src/{ecdsa,schnorr}.lisp`** sit on top; **`src/{sha256,hmac}.lisp`** make it
   self-contained (no ironclad) and MVM-portable.
 
@@ -88,7 +96,8 @@ src/ packages.lisp
      field-vops-x86-64.lisp      ; x86-64 field VOPs (mul/reduce/add/sub/montredn) [#+x86-64]
      field-vops-aarch64.lisp     ; arm64 field VOPs — same five primitives        [#+arm64]
      fe-sbcl.lisp                ; the limb field interface over those VOPs (4x64)  [#+sbcl]
-     fe-modus.lisp               ; the same interface on 5x52 fixnum limbs        [#+modus-mul-split]
+     fe-modus.lisp               ; the same interface on 5x52 fixnum limbs        [64-bit modus]
+     fe-modus26.lisp             ; ... on 10x26 limbs, MUL26LO/HI                  [32-bit modus]
      field-limb.lisp             ; limb points + GLV + wNAF + chain inverse/sqrt (neutral)
      ct.lisp                     ; constant-time k·G (CT-MUL-G) and k·P (CT-MUL-POINT)
      threadsafe.lisp             ; per-thread scratch around the entry points
