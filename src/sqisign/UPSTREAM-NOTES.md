@@ -73,6 +73,17 @@ safe. Call sites to audit while porting quat/, id2iso/ and sqisign.rs:
 If a reachable site turns up, keep copying the Rust behaviour (byte-exact
 keys are the point), and report it upstream with the witnesses above.
 
+**Audit, 2026-12-11 (signing side ported).** Not observed. The Lisp
+`ibz-invmod` was wrapped to flag any call whose modulus has a non-zero
+container limb inside the width the gcd reads. Over a sweep of 600 `quat`,
+300 `qlap` and 80 `id2iso` oracle cases, 200 complete keygens and 40
+complete signatures (all matching Rust byte for byte), it saw 134026
+`invmod` calls and 0 such moduli. That is evidence, not a proof: every
+modulus at the sites above is a non-negative value (an ideal norm, a gcd
+or quotient of non-negative values, a power of two), and only a negative
+value narrowed by `mod2exp` / `set_bound` leaves all-ones limbs behind.
+The port still copies the behaviour.
+
 **Why upstream's tests miss it.** `sqisign-rs-0.6.1/tests/mp_props.rs`
 checks `invmod` against num-bigint: 200 random pairs per container size,
 asserting a true inverse or a correct `None`. But the modulus is always
@@ -107,3 +118,29 @@ bounds:
 - `cswap` with a partial mask also swaps the hidden limbs.
 - `rand_interval(a, b)` draws `(b.bitlen + 64 + 7) / 8` bytes: it depends on
   `b`'s bound, not its value. This is why the port tracks every bound.
+
+## Found while porting the signing side
+
+- **`sample_from_ball` can loop forever.** Its rejection loop
+  (`quat/lattice.rs`) only stops on a non-zero vector of norm at most the
+  radius; if the parallelogram is non-trivial but the ball holds no such
+  vector, it never returns. That happens for radii below about `sqrt(p)`
+  relative to the ideal norm. The protocol's radius, `2^195 - 1` on
+  products of two ~178-bit-norm ideals, is far above it. The port copies
+  the loop. (Found when an oracle test used radius `2^150`: Rust and Lisp
+  both spin.)
+- **A decoded secret key signs with different bounds than a fresh one.**
+  `keygen` sets the secret ideal's bounds to `8 * 41 + 1 = 329`;
+  `secret_key_from_bytes` reads them with `sig_ibz_from_bytes`, bound
+  `64 * ceil(41 / 8) + 1 = 385`. Bounds decide how many bytes later draws
+  read, so the two keys need not give the same signature for the same
+  seed. Scruple always signs from the decoded bytes; `sqisign-sign` does
+  the same.
+- **`Signature::compress` panics on an even determinant** (`expect` in
+  sqisign-verify `types.rs`), which a signature from `sign` never has.
+  Scruple calls it after a successful `sign`. The Lisp `sqisign-sign`
+  treats a NIL from `compress-signature` as one more failed attempt.
+- **rand_chacha's `fill_bytes` consumes whole 32-bit words.** A fill whose
+  length is not a multiple of 4 drops the rest of its last word
+  (`fill_via_u32_chunks`). Keygen and sign draw 48 bytes, so it never shows
+  there; `chacha20-rng` copies it anyway.

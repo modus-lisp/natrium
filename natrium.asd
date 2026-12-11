@@ -51,7 +51,7 @@
   :in-order-to ((test-op (test-op "natrium/test"))))
 
 (defsystem "natrium/sqisign"
-  :description "SQIsign (NIST round 3, level I) — a port of the pure-Rust
+  :description "SQIsign (NIST round 3, level I): keygen, sign, verify — a port of the pure-Rust
                 sqisign-rs / sqisign-verify 0.6.1, gated layer by layer on vectors
                 from those crates (test/sqisign-oracle).  Reference backend:
                 residues as Lisp integers, NOT constant-time yet."
@@ -73,7 +73,8 @@
                              (:file "lll")
                              (:file "quat-ideal")
                              (:file "qlapoty")
-                             (:file "id2iso")))))
+                             (:file "id2iso")
+                             (:file "sign")))))
 
 (defsystem "natrium/test"
   :description "Correctness tests against published vectors: FIPS 180-4 SHA-256 /

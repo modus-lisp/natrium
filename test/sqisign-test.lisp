@@ -817,6 +817,46 @@
             (multiple-value-bind (i in) (funcall (q qideal-create-o0-inert) (el-of o) (z-of n) alg)
               (check "qideal-create-o0-inert" (format nil "~a ~a" (ih i) (fl in)) (format nil "~a ~a" (join id) inert)))))))))
 
+(defun test-keygen-sign ()
+  ;; rand_chacha's ChaCha20Rng: the first block for the zero seed (RFC 7539 2.3.2 style, counter 0, nonce 0)
+  (check "chacha20-rng zero seed"
+         (hex (rng-fill (make-chacha20-rng (make-array 32 :element-type '(unsigned-byte 8) :initial-element 0)) 16))
+         "76b8e0ada0f13d90405d6ae55386bd28")
+  ;; fills consume whole 32-bit words: 3 + 5 bytes = bytes 0-2 then 4-8 of the stream
+  (let* ((seed (make-array 32 :element-type '(unsigned-byte 8) :initial-element 7))
+         (whole (rng-fill (make-chacha20-rng seed) 140))
+         (r (make-chacha20-rng seed))
+         (a (rng-fill r 3)) (b (rng-fill r 5)) (c (rng-fill r 128)))
+    (check "chacha20-rng word-granular fills" (hex (concatenate '(vector (unsigned-byte 8)) a b c))
+           (hex (concatenate '(vector (unsigned-byte 8)) (subseq whole 0 3) (subseq whole 4 9) (subseq whole 12 140)))))
+  ;; Scruple's pinned golden public key (scruple/src/crypto.rs, generate_keypair_from_seed([0x42; 32]))
+  (check "keygen-from-seed scruple golden pk"
+         (hex (sqisign-keygen-from-seed (make-array 32 :element-type '(unsigned-byte 8) :initial-element #x42)))
+         "3efeddff16d4434f6093a6bc1bffae53bdb57bb71c20dfb673dfa2545053b2ecb504853439a680661aa50641441b2559dcf17639ae3574b1d0e77e604dab527a0d3d86bf99c4ed3b51b95ee55613874bb62d08")
+  (each-case "keygen.txt" "kg"
+    (lambda (f)
+      (destructuring-bind (seed pk sk) f
+        (multiple-value-bind (pk* sk*) (sqisign-keygen-from-seed (unhex seed))
+          (check "keygen-from-seed pk" (hex pk*) pk)
+          (check "keygen-from-seed sk" (hex sk*) sk)
+          (multiple-value-bind (skey pkey) (secret-key-from-bytes sk*)
+            (check "secret-key round trip" (hex (secret-key-to-bytes skey pkey)) sk))))))
+  (let ((first t))
+    (each-case "sign.txt" "sg"
+      (lambda (f)
+        (destructuring-bind (sk msg s2 full comp rust-ok) f
+          (check "rust verifies the vector" rust-ok "01")
+          (multiple-value-bind (skey pk) (secret-key-from-bytes (unhex sk))
+            (let ((sig (sqisign-sign-full pk skey (bytes-of msg) (make-chacha20-rng (unhex s2)))))
+              (check "sign (full signature)" (if sig (hex (signature-to-bytes sig)) "none") full)
+              (when sig
+                (let ((c (compress-signature sig)))
+                  (check "sign (compressed)" (hex (compressed-to-bytes c)) comp)
+                  (check "natrium verifies the signature" (sqisign-verify-compressed pk c (bytes-of msg)) t)))))
+          (when first
+            (setf first nil)
+            (check "sqisign-sign API" (hex (sqisign-sign (unhex sk) (bytes-of msg) :rng (make-chacha20-rng (unhex s2)))) comp)))))))
+
 (defun run ()
   (setf *fail* 0 *pass* 0)
   (test-fp)
@@ -835,5 +875,6 @@
   (test-quat)
   (test-qlapoty)
   (test-id2iso)
+  (test-keygen-sign)
   (format t "~&sqisign: ~d passed, ~d failed~%" *pass* *fail*)
   (unless (zerop *fail*) (error "sqisign: ~d failure~:p" *fail*)))
