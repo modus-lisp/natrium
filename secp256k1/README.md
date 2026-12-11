@@ -1,4 +1,8 @@
-# secp256k1-fast
+# secp256k1 (natrium/secp256k1, was secp256k1-fast)
+
+**Moved into natrium** (December 2026): load `natrium/secp256k1`.  The packages keep their
+names (`secp256k1-fast`, `secp256k1-fast.schnorr`, ...), and the `secp256k1-fast` repository
+is now a shim that loads this.  The text below predates the move.
 
 A fast, **dependency-free** secp256k1 in Common Lisp: ECDSA (RFC 6979 deterministic
 nonces) and BIP-340 Schnorr, with its own SHA-256 / HMAC. No FFI, no libsecp, no
