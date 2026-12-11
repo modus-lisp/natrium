@@ -4,6 +4,7 @@ use rand_chacha::ChaCha20Rng;
 use rand_core::{RngCore, SeedableRng};
 use sqisign_verify::{Fp, Fp2, Level1};
 mod mp_layer;
+mod quat_layer;
 
 type F = Fp<Level1>;
 type F2 = Fp2<Level1>;
@@ -324,6 +325,6 @@ fn main() {
         "pair" => pair(count, &mut rng),
         "theta" => theta(count, &mut rng),
         "verify" => vfy(count, &mut rng),
-        other => if !mp_layer::run(other, count, &mut rng) { eprintln!("unknown layer {other}"); std::process::exit(2) }
+        other => if !mp_layer::run(other, count, &mut rng) && !quat_layer::run(other, count, &mut rng) { eprintln!("unknown layer {other}"); std::process::exit(2) }
     }
 }

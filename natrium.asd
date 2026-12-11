@@ -68,7 +68,11 @@
                              (:file "theta")
                              (:file "verify")
                              (:file "rng")
-                             (:file "mp")))))
+                             (:file "mp")
+                             (:file "quat")
+                             (:file "lll")
+                             (:file "quat-ideal")
+                             (:file "qlapoty")))))
 
 (defsystem "natrium/test"
   :description "Correctness tests against published vectors: FIPS 180-4 SHA-256 /

@@ -556,6 +556,238 @@
           (check (format nil "ibz-probab-prime ~a" n) (fl (ibz-probab-prime (z-of n) (dec reps) sp)) r)
           (check "ibz-probab-prime rng" (after sp) (format nil "~a ~a" af1 af2)))))))
 
+;;; --- the quaternion layer, id2iso, keygen and sign -----------------------------------------
+
+(defun el-of (f) (make-qelem (z-of (first f)) (map 'vector #'z-of (subseq f 1 5))))
+(defun eh (e) (format nil "~a ~{~a~^ ~}" (zh (qelem-denom e)) (map 'list #'zh (qelem-coord e))))
+(defun id-of (f) (make-qideal (z-of (first f)) (z-of (second f)) (z-of (third f))))
+(defun ih (i) (format nil "~a ~a ~a" (zh (qideal-x i)) (zh (qideal-y i)) (zh (qideal-norm i))))
+(defun lat-of (f)
+  (let ((m (make-array '(4 4))))
+    (dotimes (k 16) (setf (row-major-aref m k) (z-of (nth (1+ k) f))))
+    (make-qlat (z-of (first f)) m)))
+(defun m4h (m) (format nil "~{~a~^ ~}" (loop for k below 16 collect (zh (row-major-aref m k)))))
+(defun lh (l) (format nil "~a ~a" (zh (qlat-denom l)) (m4h (qlat-basis l))))
+(defun m2-of (f) (natrium.sqisign::m2 (z-of (first f)) (z-of (second f)) (z-of (third f)) (z-of (fourth f))))
+(defun m2h (m) (format nil "~a ~a ~a ~a" (zh (aref m 0 0)) (zh (aref m 0 1)) (zh (aref m 1 0)) (zh (aref m 1 1))))
+(defun join (fields) (format nil "~{~a~^ ~}" fields))
+(defun alg () (natrium.sqisign::%alg))
+(defun act () (natrium.sqisign::%act))
+
+(defmacro with-fields ((&rest specs) fields &body body)
+  "SPECS: (var n) consumes N fields as a list (or one string when N is 1)."
+  (let ((f (gensym)))
+    `(let* ((,f ,fields)
+            ,@(loop for (var n) in specs
+                    collect `(,var (prog1 (if (= ,n 1) (first ,f) (subseq ,f 0 ,n)) (setf ,f (nthcdr ,n ,f))))))
+       ,@body)))
+
+(defun test-quat ()
+  (let ((alg (alg)))
+    (each-case "quat.txt" "q-rpn"
+      (lambda (f)
+        (with-fields ((seed 1) (want 3) (af 2)) f
+          (let ((sp (split-of seed)))
+            (check "qideal-random-given-prime-norm" (ih (qideal-random-given-prime-norm (natrium.sqisign::%sec-degree) alg sp)) (join want))
+            (check "qideal-random-given-prime-norm rng" (after sp) (join af))))))
+    (each-case "quat.txt" "q-red"
+      (lambda (f)
+        (with-fields ((id 3) (want 17)) f
+          (check "reduce-basis" (lh (natrium.sqisign::reduce-basis (id-of id) alg)) (join want)))))
+    (each-case "quat.txt" "q-sec"
+      (lambda (f)
+        (with-fields ((seed 1) (id 3) (choice 1) (gen 5) (eq 3) (af 2)) f
+          (let ((sp (split-of seed))
+                (cop (case (dec choice) (0 (ibz-zero)) (1 (ibz-two)) (2 (ibz-set (* 3 5 7 11 13) 32)) (t nil))))
+            (multiple-value-bind (g e) (qideal-small-equivalent-coprime (id-of id) cop alg sp)
+              (check "small-equivalent-coprime gen" (eh g) (join gen))
+              (check "small-equivalent-coprime ideal" (ih e) (join eq)))
+            (check "small-equivalent-coprime rng" (after sp) (join af))))))
+    (each-case "quat.txt" "q-int"
+      (lambda (f)
+        (with-fields ((a 3) (b 3) (want 3)) f
+          (check "intersect-o0" (ih (qideal-intersect-o0 (id-of a) (id-of b) nil)) (join want)))))
+    (each-case "quat.txt" "q-ints"
+      (lambda (f)
+        (with-fields ((a 3) (b 3) (sp 5) (want 3)) f
+          (check "intersect-o0 split" (ih (qideal-intersect-o0 (id-of a) (id-of b) (el-of sp))) (join want)))))
+    (each-case "quat.txt" "q-mul"
+      (lambda (f)
+        (with-fields ((a 3) (b 3) (want 17)) f
+          (check "mul-o0" (lh (qideal-mul-o0 (id-of a) (id-of b))) (join want)))))
+    (each-case "quat.txt" "q-dual"
+      (lambda (f)
+        (with-fields ((lat 17) (red 17) (gd 4) (ainv 16)) f
+          (multiple-value-bind (r g a) (natrium.sqisign::dual-reduce-ideal (lat-of lat) alg)
+            (check "dual-reduce-ideal basis" (lh r) (join red))
+            (check "dual-reduce-ideal gram" (join (map 'list #'zh g)) (join gd))
+            (check "dual-reduce-ideal ainv" (m4h a) (join ainv))))))
+    (each-case "quat.txt" "q-bp"
+      (lambda (f)
+        (with-fields ((lat 17) (radius 1)) f
+          (let ((want (nthcdr 18 f)))
+            (multiple-value-bind (box u)
+                (natrium.sqisign::bound-parallelogram (lat-of lat) (ibz-mul-2exp (z-of radius) 1) alg)
+              (check "bound-parallelogram"
+                     (if box (format nil "~{~a~^ ~} ~a" (map 'list #'zh box) (m4h u)) "none") (join want)))))))
+    (each-case "quat.txt" "q-ball"
+      (lambda (f)
+        (with-fields ((seed 1) (lat 17) (radius 1) (el 5) (n 1) (af 2)) f
+          (let ((sp (split-of seed)))
+            (multiple-value-bind (e nn) (natrium.sqisign::qlat-sample-from-ball (lat-of lat) (z-of radius) alg sp)
+              (check "sample-from-ball" (if e (format nil "~a ~a" (eh e) (zh nn)) "none none none none none none")
+                     (format nil "~a ~a" (join el) n)))
+            (check "sample-from-ball rng" (after sp) (join af))))))
+    (each-case "quat.txt" "q-ri"
+      (lambda (f)
+        (with-fields ((seed 1) (n 1) (el 5) (af 2)) f
+          (let ((sp (split-of seed)))
+            (check "represent-integer" (let ((g (represent-integer (z-of n) alg sp))) (if g (eh g) "none none none none none")) (join el))
+            (check "represent-integer rng" (after sp) (join af))))))
+    (each-case "quat.txt" "q-rgn"
+      (lambda (f)
+        (with-fields ((seed 1) (n 1) (shift 5) (id 3) (sp* 5) (af 2)) f
+          (let ((sp (split-of seed)))
+            (multiple-value-bind (i s) (qideal-random-given-arbitrary-odd-norm (z-of n) (el-of shift) alg sp)
+              (check "random-given-arbitrary-odd-norm"
+                     (if i (format nil "~a ~a" (ih i) (eh s)) "none none none none none none none none")
+                     (format nil "~a ~a" (join id) (join sp*))))
+            (check "random-given-arbitrary-odd-norm rng" (after sp) (join af))))))
+    (each-case "quat.txt" "q-corn"
+      (lambda (f)
+        (with-fields ((p 1) (x 1) (y 1)) f
+          (multiple-value-bind (a b) (natrium.sqisign::cornacchia-prime (z-of p))
+            (check "cornacchia-prime" (if a (format nil "~a ~a" (zh a) (zh b)) "none none") (format nil "~a ~a" x y))))))
+    (each-case "quat.txt" "q-sos"
+      (lambda (f)
+        (with-fields ((p 1) (r 1) (x 1) (y 1)) f
+          (multiple-value-bind (a b) (natrium.sqisign::dim2-sumofsquares (z-of p) (z-of r))
+            (check "dim2-sumofsquares" (format nil "~a ~a" (zh a) (zh b)) (format nil "~a ~a" x y))))))
+    (each-case "quat.txt" "q-d2"
+      (lambda (f)
+        (with-fields ((m 4) (db 1) (want 4)) f
+          (check "dim2-short-basis" (m2h (natrium.sqisign::dim2-short-basis (m2-of m) (parse-integer db :radix 16))) (join want)))))))
+
+(defun ch (e) (concatenate 'string (f2h (ec-curve-a e)) (f2h (ec-curve-c e))))
+(defun bh (b) (concatenate 'string (ph (ec-basis-p b)) (ph (ec-basis-q b)) (ph (ec-basis-pmq b))))
+
+(defun test-qlapoty ()
+  (let ((alg (alg)))
+    (each-case "qlap.txt" "ql-short"
+      (lambda (f)
+        (with-fields ((seed 1) (id 3) (g 5) (eq 5) (red 3) (af 2)) f
+          (let ((sp (split-of seed)))
+            (multiple-value-bind (g* e* r*) (qideal-shortest-equivalent (id-of id) alg sp)
+              (check "shortest-equivalent" (format nil "~a ~a ~a" (eh g*) (eh e*) (ih r*))
+                     (format nil "~a ~a ~a" (join g) (join eq) (join red))))
+            (check "shortest-equivalent rng" (after sp) (join af))))))
+    (each-case "qlap.txt" "ql-qlap"
+      (lambda (f)
+        (with-fields ((seed 1) (id 3) (want 11) (af 2)) f
+          (let ((sp (split-of seed)))
+            (multiple-value-bind (b1 d1 th) (qlapoty (id-of id) alg sp)
+              (check "qlapoty" (if b1 (format nil "~a ~a ~a" (eh b1) (zh d1) (eh th)) (join (make-list 11 :initial-element "none")))
+                     (join want)))
+            (check "qlapoty rng" (after sp) (join af))))))))
+
+(defun test-quat-params ()
+  (let ((alg (alg)))
+    (each-case "params.txt" "prm-alg"
+      (lambda (f)
+        (check "quat-alg constants"
+               (format nil "~a ~a ~a ~(~x ~x ~x ~x ~x ~x~) ~a" (zh (quat-alg-p alg)) (zh (natrium.sqisign::quat-alg-sqrt-p alg))
+                       (zh (natrium.sqisign::quat-alg-prime-cofactor alg)) (natrium.sqisign::quat-alg-p-bits alg)
+                       (natrium.sqisign::quat-alg-sqrt-p-bits alg) (natrium.sqisign::quat-alg-lambda alg)
+                       (natrium.sqisign::quat-alg-primality-num-iter alg) (natrium.sqisign::quat-alg-equiv-bound-coeff alg)
+                       (natrium.sqisign::quat-alg-qlapoty-used-power-of-two alg) (zh (natrium.sqisign::%sec-degree)))
+               (join f))))
+    (each-case "params.txt" "prm-lll"
+      (lambda (f)
+        (let ((c (quat-alg-lll alg)))
+          (check "lll-config"
+                 (join (mapcar (lambda (r) (ds (funcall (find-symbol (concatenate 'string "LLL-" (symbol-name r)) :natrium.sqisign) c)))
+                               '(lambda prime-bits sqrt-p-bits norm gap-pub u-bits p-bits head l-bits d-shift e-bits block-u-bits
+                                 lg-outer-its gram-tot-bits gram-work-bits nr-rounds tours hnf-bits ainv-bits basis-bits gram-bits
+                                 gram-shift gram-out-bits)))
+                 (join f)))))
+    (each-case "params.txt" "prm-lg"
+      (lambda (f)
+        (check "lg-outer-its-for-round"
+               (join (loop for r below 40 collect (ds (natrium.sqisign::lll-lg-outer-its-for-round (quat-alg-lll alg) r))))
+               (join f))))
+    (each-case "params.txt" "prm-o0" (lambda (f) (check "O0" (lh (quat-alg-o0 alg)) (join f))))
+))
+
+(defun test-quat-algebra ()
+  (let ((alg (alg)))
+    (macrolet ((q (name) `(function ,(intern (symbol-name name) :natrium.sqisign))))
+      (each-case "qalg.txt" "qa-el"
+        (lambda (f)
+          (with-fields ((a 5) (b 5) (add 5) (sub 5) (mul 5) (na 1) (da 1) (nz 5) (cj 5) (ea 5) (eb 5) (eq 1)) f
+            (let ((a* (el-of a)) (b* (el-of b)))
+              (check "qelem-add" (eh (funcall (q qelem-add) a* b*)) (join add))
+              (check "qelem-sub" (eh (funcall (q qelem-sub) a* b*)) (join sub))
+              (check "qelem-mul" (eh (funcall (q qelem-mul) a* b* alg)) (join mul))
+              (multiple-value-bind (n d) (funcall (q qelem-norm) a* alg)
+                (check "qelem-norm" (format nil "~a ~a" (zh n) (zh d)) (format nil "~a ~a" na da)))
+              (check "qelem-normalize" (eh (funcall (q qelem-normalize) a*)) (join nz))
+              (check "qelem-conj" (eh (funcall (q qelem-conj) a*)) (join cj))
+              (multiple-value-bind (x y) (funcall (q qelem-equal-denom) a* b*)
+                (check "qelem-equal-denom" (format nil "~a ~a" (eh x) (eh y)) (format nil "~a ~a" (join ea) (join eb))))
+              (check "qelem-equals" (fl (funcall (q qelem-equals) a* b*)) eq)))))
+      (each-case "qalg.txt" "qa-gauss"
+        (lambda (f)
+          (with-fields ((g1 2) (g2 2) (gm 2) (qq 2) (rr 2) (gg 2)) f
+            (let ((a (map 'vector #'z-of g1)) (b (map 'vector #'z-of g2)))
+              (check "gaussian-mul" (join (map 'list #'zh (funcall (q gaussian-mul) a b))) (join gm))
+              (unless (every #'ibz-zero-p b)
+                (multiple-value-bind (x y) (funcall (q gaussian-euclidean-division) a b)
+                  (check "gaussian-euclidean-division" (join (map 'list #'zh (concatenate 'vector x y))) (join (append qq rr)))))
+              (check "gaussian-gcd" (join (map 'list #'zh (funcall (q gaussian-gcd) a b))) (join gg))))))
+      (each-case "qalg.txt" "qa-rdiv"
+        (lambda (f)
+          (with-fields ((x 1) (y 1) (r 1)) f
+            (check "rounded-div" (zh (funcall (q rounded-div) (z-of x) (z-of y))) r))))
+      (each-case "qalg.txt" "qa-m2"
+        (lambda (f)
+          (with-fields ((e 1) (m 4) (n 4) (mm 4) (inv 4) (ok 1) (mn 4) (mul 4) (det 1) (adj 4)) f
+            (let* ((e (parse-integer e :radix 16)) (m2e (ibz-mul-2exp (ibz-one) e)) (m* (m2-of m)) (n* (m2-of n)))
+              (check "m2-mul-mod" (m2h (funcall (q m2-mul-mod) m* n* m2e)) (join mm))
+              (multiple-value-bind (i o) (funcall (q m2-inv-mod) m* m2e)
+                (check "m2-inv-mod" (format nil "~a ~a" (m2h i) (fl o)) (format nil "~a ~a" (join inv) ok)))
+              (check "m2-normalize" (m2h (funcall (q m2-normalize) (natrium.sqisign::m-copy m*) e)) (join mn))
+              (check "m2-mul" (m2h (funcall (q m2-mul) m* n*)) (join mul))
+              (multiple-value-bind (d a) (funcall (q m2-inv-with-det-as-denom) n*)
+                (check "m2-inv-with-det-as-denom" (format nil "~a ~a" (zh d) (if a (m2h a) "none none none none"))
+                       (format nil "~a ~a" det (join adj))))))))
+      (each-case "qalg.txt" "qa-o0"
+        (lambda (f)
+          (with-fields ((o 5) (coords 4) (prim 4) (content 1) (ob 4) (m 1) (red 5) (rd 17) (gram 16)) f
+            (let ((o* (el-of o)))
+              (multiple-value-bind (ok c) (funcall (q qlat-contains) (quat-alg-o0 alg) o*)
+                (check "qlat-contains" (format nil "~a ~a" (fl ok) (join (map 'list #'zh c))) (format nil "1 ~a" (join coords))))
+              (multiple-value-bind (p c) (funcall (q qelem-make-primitive) o* (quat-alg-o0 alg))
+                (check "qelem-make-primitive" (format nil "~a ~a" (join (map 'list #'zh p)) (zh c)) (format nil "~a ~a" (join prim) content)))
+              (check "qelem-to-o0-basis" (join (map 'list #'zh (funcall (q qelem-to-o0-basis) o*))) (join ob))
+              (check "qelem-mod-o0" (eh (funcall (q qelem-mod-o0) o* (z-of m) alg)) (join red))
+              (check "qlat-reduce-denom" (lh (funcall (q qlat-reduce-denom) (quat-alg-o0 alg))) (join rd))
+              (check "qlat-gram" (m4h (funcall (q qlat-gram) (quat-alg-o0 alg) alg)) (join gram))))))
+      (each-case "qalg.txt" "qa-odd"
+        (lambda (f)
+          (with-fields ((o 5) (n 1) (id 3) (sp 5)) f
+            (multiple-value-bind (i s) (funcall (q qideal-create-o0-odd) (el-of o) (z-of n) alg)
+              (check "qideal-create-o0-odd" (format nil "~a ~a" (ih i) (eh s)) (format nil "~a ~a" (join id) (join sp)))))))
+      (each-case "qalg.txt" "qa-pow2"
+        (lambda (f)
+          (with-fields ((o 5) (n 1) (id 3)) f
+            (let ((i (funcall (q qideal-create-o0-pow-two) (el-of o) (z-of n) alg)))
+              (check "qideal-create-o0-pow-two" (if i (ih i) "none none none") (join id))))))
+      (each-case "qalg.txt" "qa-inert"
+        (lambda (f)
+          (with-fields ((o 5) (n 1) (id 3) (inert 1)) f
+            (multiple-value-bind (i in) (funcall (q qideal-create-o0-inert) (el-of o) (z-of n) alg)
+              (check "qideal-create-o0-inert" (format nil "~a ~a" (ih i) (fl in)) (format nil "~a ~a" (join id) inert)))))))))
+
 (defun run ()
   (setf *fail* 0 *pass* 0)
   (test-fp)
@@ -569,5 +801,9 @@
   (test-mp-ct)
   (test-mp)
   (test-mp-nt)
+  (test-quat-params)
+  (test-quat-algebra)
+  (test-quat)
+  (test-qlapoty)
   (format t "~&sqisign: ~d passed, ~d failed~%" *pass* *fail*)
   (unless (zerop *fail*) (error "sqisign: ~d failure~:p" *fail*)))
