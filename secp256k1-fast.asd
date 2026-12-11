@@ -10,7 +10,7 @@
   :version "0.1.0"
   :author "ynniv"
   :license "MIT"
-  :depends-on ("natrium")   ; secrets in fixed memory (natrium/gossamer); one streaming SHA-2
+  :depends-on ("natrium/core")   ; secrets in fixed memory (natrium/gossamer); one streaming SHA-2 + HMAC
   :serial t
   :components
   ((:module "src"
