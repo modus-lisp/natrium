@@ -9,16 +9,11 @@
   :license "MIT"
   :components ((:module "src" :components ((:file "gossamer")))))
 
-(defsystem "natrium"
-  :description "A dependency-free, portable Common Lisp implementation of the
-                modern constant-time crypto suite (the NaCl/libsodium primitive
-                set): SHA-2 + HMAC, ChaCha20-Poly1305, X25519, Ed25519.  No FFI,
-                no external libraries.  Secret-key paths use a constant-time
-                discipline; hot arithmetic is factored so a native intrinsic
-                backend (widening multiply / add-with-carry) can slot in behind
-                the portable reference, which stays as the differential oracle.
-                Phase 0: the hashing floor (SHA-256, SHA-512, HMAC)."
-  :version "0.1.0"
+(defsystem "natrium/core"
+  :description "natrium's hashing floor alone: SHA-256, SHA-512/384, HMAC over them, HKDF,
+                the OS/hardware entropy and the HMAC-DRBG behind RANDOM-BYTES.  What a
+                Schnorr signer needs (secp256k1-fast, cl-nostr/core), without the
+                ciphers, curves and other digests -- about a quarter of natrium."
   :author "ynniv"
   :license "MIT"
   :depends-on ("natrium/gossamer")   ; secrets in non-moving memory, wiped on exit
@@ -30,13 +25,32 @@
                  (:file "util")
                  (:file "sha256")
                  (:file "sha512")
-                 (:file "digests")
-                 (:file "blake3")
                  (:file "hmac")
                  (:file "hkdf")
-                 (:file "pbkdf2")
                  (:file "entropy")
-                 (:file "drbg")
+                 (:file "drbg")))))
+
+(defsystem "natrium"
+  :description "A dependency-free, portable Common Lisp implementation of the
+                modern constant-time crypto suite (the NaCl/libsodium primitive
+                set): SHA-2 + HMAC, ChaCha20-Poly1305, X25519, Ed25519.  No FFI,
+                no external libraries.  Secret-key paths use a constant-time
+                discipline; hot arithmetic is factored so a native intrinsic
+                backend (widening multiply / add-with-carry) can slot in behind
+                the portable reference, which stays as the differential oracle.
+                natrium/core is its hashing floor (SHA-2, HMAC, HKDF, the DRBG);
+                this adds the other digests, PBKDF2, the ciphers and the curves."
+  :version "0.1.0"
+  :author "ynniv"
+  :license "MIT"
+  :depends-on ("natrium/core")
+  :serial t
+  :components
+  ((:module "src"
+    :serial t
+    :components ((:file "digests")
+                 (:file "blake3")
+                 (:file "pbkdf2")
                  (:file "chacha20")
                  (:file "poly1305")
                  (:file "aead")
