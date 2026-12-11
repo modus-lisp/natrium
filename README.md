@@ -62,6 +62,8 @@ incrementally, per arch, without touching the crypto above it.
 | X25519 | RFC 7748 (§5.2 incl. 1000×, §6.1 DH) |
 | Ed25519 | RFC 8032 §7.1 (+ forgery/wrong-msg reject) |
 | BLAKE3 (hash, keyed hash, derive-key, XOF) | official test-vector inputs, outputs from the reference `blake3` crate (+ streaming, copy-state) |
+| BLAKE2b (1..64-byte digests, keyed, streaming) | RFC 7693 Appendix A, outputs of the `blake2` crate 0.10.6 (+ streaming, copy-state) |
+| Argon2d / Argon2i / Argon2id (RFC 9106, v0x13 and v0x10, secret + associated data, any lane count) | RFC 9106 §5 vectors, outputs of the `argon2` crate 0.5.3 (incl. OWASP 19 MiB / t=2 / p=1); u64 words: fast on SBCL, bignum-slow where fixnums are narrower than 64 bits |
 | SQIsign round 3, level I (`natrium/sqisign`): field, curves, isogenies, pairings, 2D theta chains, **verify** (incl. 176-byte compressed signatures), quaternion layer + lattice reduction + Qlapoty, ideal-to-isogeny, **keygen** (`sqisign-keygen-from-seed`: ChaCha20Rng seed, byte-identical to `sqisign_rs::generate`) and **sign** (`sqisign-sign`, 176-byte compressed) | layer-by-layer vectors from sqisign-rs / sqisign-verify 0.6.1 (`test/sqisign-oracle`), incl. real signatures and tampered rejects; keys and signatures (fixed seed) byte-identical to the Rust crate, Scruple's pinned golden key; reference backend, NOT constant-time |
 
 ```lisp
