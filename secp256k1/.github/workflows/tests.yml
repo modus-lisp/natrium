@@ -1,0 +1,77 @@
+name: tests
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+jobs:
+  test:
+    # Two axes, and BOTH are load-bearing.
+    #
+    # arch — each field-vops-* backend is a different file of hand-written assembly, exercised
+    #        by the in-tree differential oracle (the suite runs entirely through the limb VOPs).
+    #
+    # sbcl — the assembler's spelling of one-operand instructions CHANGED: (inst mul rax src) was
+    #        the API through 2.2, deprecated in 2.3, and removed in 2.5, where it is a hard error.
+    #        apt's SBCL predates all of that, so an arch-only matrix stayed green while the
+    #        library could not build on current SBCL for the most common architecture.  Pin at
+    #        least one modern SBCL here or the next such change is found by a user.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86-64, runner: ubuntu-latest,      sbcl: apt }
+          - { arch: x86-64, runner: ubuntu-latest,      sbcl: "2.5.6" }
+          - { arch: arm64,  runner: ubuntu-24.04-arm,   sbcl: apt }
+          - { arch: arm64,  runner: ubuntu-24.04-arm,   sbcl: "2.5.6" }
+    name: test (${{ matrix.arch }}, sbcl ${{ matrix.sbcl }})
+    runs-on: ${{ matrix.runner }}
+    # A hang is a failure, not a 6-hour run.  15 minutes where SBCL comes from apt; the
+    # pinned legs build SBCL from source first, which takes most of a quarter hour alone.
+    timeout-minutes: ${{ matrix.sbcl == 'apt' && 15 || 45 }}
+    # The Lisp every step and every bin/ command runs on.  (The from-source build below
+    # names sbcl itself: it is building SBCL, and its host compiler has to be one.)
+    env:
+      LISP: sbcl
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: secp256k1-fast
+
+      # The secret-key paths take natrium (hashing, HMAC) and its gossamer (keys in
+      # memory the collector never moves); bin/test finds natrium beside us.
+      - name: Sibling checkout
+        run: git clone --depth 1 -q https://github.com/modus-lisp/natrium.git natrium
+
+      - name: Install SBCL (apt)
+        if: matrix.sbcl == 'apt'
+        run: sudo apt-get update && sudo apt-get install -y sbcl
+
+      - name: Install SBCL (from source, pinned)
+        if: matrix.sbcl != 'apt'
+        run: |
+          set -eux
+          sudo apt-get update && sudo apt-get install -y sbcl zlib1g-dev   # host compiler
+          curl -sL -o sbcl.tar.bz2 \
+            "https://downloads.sourceforge.net/project/sbcl/sbcl/${{ matrix.sbcl }}/sbcl-${{ matrix.sbcl }}-source.tar.bz2"
+          tar xf sbcl.tar.bz2
+          cd "sbcl-${{ matrix.sbcl }}"
+          # NO --non-interactive HERE.  It implies --quit, so the host SBCL exits
+          # before reading the build forms make.sh pipes to it on stdin: the step
+          # "building cross-compiler, and doing first genesis" prints a banner,
+          # finishes in 0.00 seconds, emits no genesis output, and the next phase
+          # dies on "No rule to make target 'genesis/Makefile.features'" — which
+          # reads like a broken tarball and is a flag.
+          sh make.sh --xc-host='sbcl --disable-debugger --no-sysinit --no-userinit'
+          sudo sh install.sh
+          hash -r
+
+      - name: Which Lisp
+        run: $LISP --version
+
+      # NO QUICKLISP STEP: natrium, the one dependency, is an org repo and has none of
+      # its own.  If an .asd gains a third-party library, add the step as cl-nostr's
+      # gates.yml has it (installed with retries) and list the library there.
+
+      - name: Tests
+        working-directory: secp256k1-fast
+        run: bin/test
