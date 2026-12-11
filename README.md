@@ -61,6 +61,7 @@ incrementally, per arch, without touching the crypto above it.
 | ChaCha20-Poly1305 AEAD | RFC 8439 (+ round-trip + tamper-reject) |
 | X25519 | RFC 7748 (§5.2 incl. 1000×, §6.1 DH) |
 | Ed25519 | RFC 8032 §7.1 (+ forgery/wrong-msg reject) |
+| BLAKE3 (hash, keyed hash, derive-key, XOF) | official test-vector inputs, outputs from the reference `blake3` crate (+ streaming, copy-state) |
 
 ```lisp
 (natrium:sha256 (natrium:ascii->bytes "abc"))   ; => 32-byte digest
