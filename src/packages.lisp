@@ -22,6 +22,7 @@
    #:sha1 #:sha1-init #:sha1-update #:sha1-final #:sha1-copy-state #:md5 #:md4 #:hmac-md5 #:ripemd160 #:hash160
    #:sha3-256 #:shake256 #:keccak256 #:make-keccak256-state #:make-sha3-256-state #:make-shake256-state #:sha3-update #:sha3-final #:sha3-copy-state #:sha3-squeeze
    #:blake3 #:blake3-derive-key #:make-blake3-state #:blake3-update #:blake3-final #:blake3-copy-state
+   #:blake2b #:make-blake2b-state #:blake2b-update #:blake2b-final #:blake2b-copy-state
    #:sha256 #:sha384 #:sha512
    #:sha256-into #:sha384-into #:sha512-into
    #:with-sha256 #:with-sha384 #:with-sha512 #:sha256-update #:sha512-update
@@ -30,6 +31,7 @@
    #:hmac-into #:hmac-sha256-into #:hmac-sha384-into #:hmac-sha512-into
    ;; key derivation
    #:pbkdf2-into
+   #:argon2 #:argon2id
    #:hkdf #:hkdf-into #:hkdf-expand-into #:hkdf-extract #:hkdf-expand #:hkdf-sha256 #:hkdf-sha384 #:hkdf-sha512
    ;; entropy + CSPRNG
    #:*os-entropy* #:os-entropy #:random-bytes #:random-bytes-into
