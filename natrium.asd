@@ -50,16 +50,38 @@
                  (:file "noise"))))
   :in-order-to ((test-op (test-op "natrium/test"))))
 
+(defsystem "natrium/sqisign"
+  :description "SQIsign (NIST round 3, level I) — a port of the pure-Rust
+                sqisign-rs / sqisign-verify 0.6.1, gated layer by layer on vectors
+                from those crates (test/sqisign-oracle).  Reference backend:
+                residues as Lisp integers, NOT constant-time yet."
+  :depends-on ("natrium")
+  :serial t
+  :components ((:module "src/sqisign"
+                :serial t
+                :components ((:file "package")
+                             (:file "fp")
+                             (:file "ec")
+                             (:file "ec-isogeny")
+                             (:file "ec-basis")
+                             (:file "ec-pairing")
+                             (:file "theta")
+                             (:file "verify")
+                             (:file "rng")
+                             (:file "mp")))))
+
 (defsystem "natrium/test"
   :description "Correctness tests against published vectors: FIPS 180-4 SHA-256 /
                 SHA-512, RFC 4231 HMAC-SHA256 / HMAC-SHA512, Wycheproof edge cases,
                 and SHA-1 / RIPEMD-160 / SHA3 / MD5 / SHAKE256 / base64, and BLAKE3."
-  :depends-on ("natrium")
+  :depends-on ("natrium" "natrium/sqisign")
   :serial t
   :components ((:module "test" :components ((:file "gossamer-test") (:file "test")
-                                            (:file "digests-test") (:file "blake3-test"))))
+                                            (:file "digests-test") (:file "blake3-test")
+                                            (:file "sqisign-test"))))
   ;; Each RUN signals an error on a failure: test-op ignores what PERFORM returns.
   :perform (test-op (o c) (uiop:symbol-call '#:natrium.test '#:run-all)
                           (uiop:symbol-call '#:natrium.test '#:run-wycheproof)
                           (uiop:symbol-call '#:natrium.digests-test '#:run)
-                          (uiop:symbol-call '#:natrium.blake3-test '#:run)))
+                          (uiop:symbol-call '#:natrium.blake3-test '#:run)
+                          (uiop:symbol-call '#:natrium.sqisign-test '#:run)))

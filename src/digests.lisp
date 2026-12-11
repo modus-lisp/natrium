@@ -383,7 +383,8 @@
 ;;; relay digests need.
 (defstruct (sha3-state (:conc-name %k-) (:constructor %make-sha3-state (rate suffix outlen)))
   (lo (make-array 25 :initial-element 0)) (hi (make-array 25 :initial-element 0))
-  (buf (make-u8v 200)) (fill 0 :type fixnum) rate suffix outlen)
+  (buf (make-u8v 200)) (fill 0 :type fixnum) rate suffix outlen
+  (squeezing nil))                      ; true once SHA3-SQUEEZE has padded; FILL is then the read offset
 
 (defun %sha3-absorb-block (st buf)
   (let ((lo (%k-lo st)) (hi (%k-hi st)))
@@ -416,7 +417,8 @@
   "A new state that continues independently from ST."
   (let ((c (%make-sha3-state (%k-rate st) (%k-suffix st) (%k-outlen st))))
     (setf (%k-lo c) (copy-seq (%k-lo st)) (%k-hi c) (copy-seq (%k-hi st))
-          (%k-buf c) (copy-seq (%k-buf st)) (%k-fill c) (%k-fill st))
+          (%k-buf c) (copy-seq (%k-buf st)) (%k-fill c) (%k-fill st)
+          (%k-squeezing c) (%k-squeezing st))
     c))
 
 (defun sha3-final (st &optional (nbytes (%k-outlen st)))
@@ -434,6 +436,29 @@
           (let* ((lane (floor i 8)) (b (mod i 8))
                  (w (if (< b 4) (svref lo lane) (svref hi lane))))
             (setf (aref out (+ done i)) (ldb (byte 8 (* 8 (mod b 4))) w)))))
+      out)))
+
+;;; SHA3-SQUEEZE reads an XOF (SHAKE) as a stream: the first call pads, every call
+;;; returns the next NBYTES of the same output SHA3-FINAL would give in one piece.
+;;; After the first call ST takes no more input; do not mix it with SHA3-FINAL.
+(defun sha3-squeeze (st nbytes)
+  "The next NBYTES of ST's output stream (a fresh vector); the first call pads."
+  (let ((rate (%k-rate st)) (lo (%k-lo st)) (hi (%k-hi st)))
+    (unless (%k-squeezing st)
+      (let ((buf (%k-buf st)) (fill (%k-fill st)))
+        (fill buf 0 :start fill :end rate)
+        (setf (aref buf fill) (logxor (aref buf fill) (%k-suffix st)))
+        (setf (aref buf (1- rate)) (logxor (aref buf (1- rate)) #x80))
+        (%sha3-absorb-block st buf)
+        (setf (%k-fill st) 0 (%k-squeezing st) t)))
+    (let ((out (make-u8v nbytes)) (pos (%k-fill st)))
+      (dotimes (i nbytes)
+        (when (= pos rate) (%keccak-f lo hi) (setf pos 0))
+        (let* ((lane (floor pos 8)) (b (mod pos 8))
+               (w (if (< b 4) (svref lo lane) (svref hi lane))))
+          (setf (aref out i) (ldb (byte 8 (* 8 (mod b 4))) w)))
+        (incf pos))
+      (setf (%k-fill st) pos)
       out)))
 
 (defun sha3-256 (msg)

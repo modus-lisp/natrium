@@ -1,0 +1,14 @@
+[package]
+name = "sqisign-oracle"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Writes SQIsign test vectors from the reference Rust crates (sqisign-rs / sqisign-verify 0.6.1, the versions Scruple pins) for natrium's Lisp port. Builds offline from a populated cargo registry."
+
+[dependencies]
+sqisign-rs = "=0.6.1"
+sqisign-verify = "=0.6.1"
+rand_chacha = "=0.3.1"
+rand_core = "=0.6.4"
+
+[workspace]

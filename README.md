@@ -62,6 +62,7 @@ incrementally, per arch, without touching the crypto above it.
 | X25519 | RFC 7748 (§5.2 incl. 1000×, §6.1 DH) |
 | Ed25519 | RFC 8032 §7.1 (+ forgery/wrong-msg reject) |
 | BLAKE3 (hash, keyed hash, derive-key, XOF) | official test-vector inputs, outputs from the reference `blake3` crate (+ streaming, copy-state) |
+| SQIsign round 3, level I (`natrium/sqisign`, in progress): field, curves, isogenies, pairings, 2D theta chains, **verify** (incl. 176-byte compressed signatures), signing-side integers + RNG | layer-by-layer vectors from sqisign-rs / sqisign-verify 0.6.1 (`test/sqisign-oracle`), incl. real signatures and tampered rejects; reference backend, NOT constant-time; keygen/sign not yet ported |
 
 ```lisp
 (natrium:sha256 (natrium:ascii->bytes "abc"))   ; => 32-byte digest
