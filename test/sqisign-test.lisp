@@ -690,6 +690,35 @@
                      (join want)))
             (check "qlapoty rng" (after sp) (join af))))))))
 
+(defun test-id2iso ()
+  (let ((alg (alg)) (act (act)))
+    (each-case "params.txt" "prm-act"
+      (lambda (f)
+        (check "E0 actions"
+               (join (mapcar (lambda (r) (m2h (funcall (find-symbol (concatenate 'string "E0-ACTION-" (symbol-name r)) :natrium.sqisign) act)))
+                             '(i j gen2 gen3 gen4)))
+               (join f))))
+    (each-case "id2iso.txt" "i2-ker"
+      (lambda (f)
+        (with-fields ((v0 1) (v1 1) (want 8)) f
+          (multiple-value-bind (i s) (kernel-dlogs-to-ideal-even (vector (z-of v0) (z-of v1)) 128 alg act)
+            (check "kernel-dlogs-to-ideal-even" (if i (format nil "~a ~a" (ih i) (eh s)) (join (make-list 8 :initial-element "none")))
+                   (join want))))))
+    (each-case "id2iso.txt" "i2-act"
+      (lambda (f)
+        (with-fields ((th 5) (fb 1) (want 4)) f
+          (check "endomorphism-action-matrix"
+                 (m2h (endomorphism-action-matrix (el-of th) (parse-integer fb :radix 16) alg act)) (join want)))))
+    (each-case "id2iso.txt" "i2-iso"
+      (lambda (f)
+        (with-fields ((seed 1) (id 3) (cod 1) (bas 1) (b1 5) (d1 1) (af 2)) f
+          (let ((sp (split-of seed)))
+            (multiple-value-bind (c b beta1 d) (ideal-to-isogeny-qlapoty (id-of id) alg act sp)
+              (check "ideal-to-isogeny codomain" (if c (ch c) "none") cod)
+              (check "ideal-to-isogeny basis" (if c (bh b) "none") bas)
+              (check "ideal-to-isogeny beta1 d1" (if c (format nil "~a ~a" (eh beta1) (zh d)) "none") (format nil "~a ~a" (join b1) d1)))
+            (check "ideal-to-isogeny rng" (after sp) (join af))))))))
+
 (defun test-quat-params ()
   (let ((alg (alg)))
     (each-case "params.txt" "prm-alg"
@@ -805,5 +834,6 @@
   (test-quat-algebra)
   (test-quat)
   (test-qlapoty)
+  (test-id2iso)
   (format t "~&sqisign: ~d passed, ~d failed~%" *pass* *fail*)
   (unless (zerop *fail*) (error "sqisign: ~d failure~:p" *fail*)))

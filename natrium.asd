@@ -72,7 +72,8 @@
                              (:file "quat")
                              (:file "lll")
                              (:file "quat-ideal")
-                             (:file "qlapoty")))))
+                             (:file "qlapoty")
+                             (:file "id2iso")))))
 
 (defsystem "natrium/test"
   :description "Correctness tests against published vectors: FIPS 180-4 SHA-256 /
