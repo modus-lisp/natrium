@@ -64,7 +64,12 @@ incrementally, per arch, without touching the crypto above it.
 | BLAKE3 (hash, keyed hash, derive-key, XOF) | official test-vector inputs, outputs from the reference `blake3` crate (+ streaming, copy-state) |
 | BLAKE2b (1..64-byte digests, keyed, streaming) | RFC 7693 Appendix A, outputs of the `blake2` crate 0.10.6 (+ streaming, copy-state) |
 | Argon2d / Argon2i / Argon2id (RFC 9106, v0x13 and v0x10, secret + associated data, any lane count) | RFC 9106 §5 vectors, outputs of the `argon2` crate 0.5.3 (incl. OWASP 19 MiB / t=2 / p=1); u64 words: fast on SBCL, bignum-slow where fixnums are narrower than 64 bits |
+| secp256k1 (`natrium/secp256k1`, was secp256k1-fast): BIP340 Schnorr, ECDSA (RFC 6979), ECDH; limb backends on SBCL x86-64/arm64 VOPs, modus's `%MUL-SPLIT` (64-bit) and `MUL26LO/HI` (32-bit) | BIP340 vectors, ECDSA round trips, field/curve laws, each limb backend against the portable oracle (`secp256k1/README.md`) |
 | SQIsign round 3, level I (`natrium/sqisign`): field, curves, isogenies, pairings, 2D theta chains, **verify** (incl. 176-byte compressed signatures), quaternion layer + lattice reduction + Qlapoty, ideal-to-isogeny, **keygen** (`sqisign-keygen-from-seed`: ChaCha20Rng seed, byte-identical to `sqisign_rs::generate`) and **sign** (`sqisign-sign`, 176-byte compressed) | layer-by-layer vectors from sqisign-rs / sqisign-verify 0.6.1 (`test/sqisign-oracle`), incl. real signatures and tampered rejects; keys and signatures (fixed seed) byte-identical to the Rust crate, Scruple's pinned golden key; reference backend, NOT constant-time |
+
+**Systems.** `natrium/core` is the hashing floor alone (SHA-2, HMAC, HKDF, entropy, the
+DRBG); `natrium/secp256k1` is secp256k1 over it, without the ciphers and other curves (what a
+Nostr signer needs); `natrium` is everything else on top of `natrium/core`.
 
 ```lisp
 (natrium:sha256 (natrium:ascii->bytes "abc"))   ; => 32-byte digest

@@ -19,21 +19,23 @@
     `(let ((,k ,kind))
        (flet ((,f (,ctx) ,@body))
          (ecase ,k
-           ;; SHA-1's state is on the heap (it is for legacy protocols: TURN, STUN, frp)
-           (:sha1 (,f (sha1-init)))
+           ;; SHA-1's state is on the heap (it is for legacy protocols: TURN, STUN, frp).
+           ;; It lives in digests.lisp, which natrium/core leaves out: named, not called
+           ;; directly, so this file needs nothing past the SHA-2 files.
+           (:sha1 (,f (funcall 'sha1-init)))
            (:sha256 (with-sha256 (c) (,f c)))
            (:sha384 (with-sha384 (c) (,f c)))
            (:sha512 (with-sha512 (c) (,f c))))))))
 
 (defun %hash-update (ctx data &optional end)
   (cond ((sha256-ctx-p ctx) (sha256-update ctx data :end end))
-        ((sha1-state-p ctx) (sha1-update ctx data 0 (or end (length data))))
-        (t (sha512-update ctx data :end end))))
+        ((sha512-ctx-p ctx) (sha512-update ctx data :end end))
+        (t (funcall 'sha1-update ctx data 0 (or end (length data))))))
 
 (defun %hash-final-into (ctx out start)
   (cond ((sha256-ctx-p ctx) (sha256-final-into ctx out :start start))
-        ((sha1-state-p ctx) (replace out (sha1-final ctx) :start1 start))
-        (t (sha512-final-into ctx out :start start))))
+        ((sha512-ctx-p ctx) (sha512-final-into ctx out :start start))
+        (t (replace out (funcall 'sha1-final ctx) :start1 start))))
 
 (defun %parts (parts) (if (listp parts) parts (list parts)))
 

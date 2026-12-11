@@ -1,6 +1,7 @@
 ":" ; exec "${LISP:-sbcl}" --script "$0" "$@"
 ;;;; bin/test — natrium's tests: published vectors (FIPS 180-4, FIPS 202, RFC 4231,
-;;;; RFC 7748, RFC 8032, RFC 8439 ...), Wycheproof edge cases, and secret memory.
+;;;; RFC 7748, RFC 8032, RFC 8439 ...), Wycheproof edge cases, secret memory, and secp256k1's
+;;;; (BIP340 vectors, ECDSA, the limb backend against the portable oracle).
 ;;;; Exits 0 only if every check passed.  `bin/test --help'.
 
 (require :asdf)
@@ -17,6 +18,9 @@
                       (:exclude "vendor" "deps" ".claude" ".git") :inherit-configuration)))
 
 (uiop:quit (handler-case (progn (handler-bind ((warning #'muffle-warning))
-                                  (asdf:test-system "natrium"))
+                                  (asdf:test-system "natrium")
+                                  ;; secp256k1 (was secp256k1-fast): BIP340/ECDSA vectors, the limb
+                                  ;; backend against the portable oracle, ECDH
+                                  (asdf:test-system "natrium/secp256k1"))
                                 (format t "~&natrium: every test passed~%") 0)
              (error (e) (format t "~&natrium: FAILED: ~a~%" e) 1)))
