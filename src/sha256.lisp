@@ -27,23 +27,31 @@
 ;;; heap: the message is read in place (never copied for padding), and the buffers are
 ;;; wiped when WITH-SHA256 exits, however it exits.
 
+;;; H and W hold one fixnum per 32-bit word, or (:MODUS-LIMB26, see limb16.lisp) two
+;;; 16-bit limbs per word, where a u32 is not a fixnum.
+(defconstant +sha256-h-len+ #-modus-limb26 8 #+modus-limb26 16)
+(defconstant +sha256-w-len+ #-modus-limb26 64 #+modus-limb26 128)
+
 (defstruct (sha256-ctx (:constructor %make-sha256-ctx (h w buf)))
-  (h nil :type (simple-array fixnum (8)))
-  (w nil :type (simple-array fixnum (64)))
+  (h nil :type (simple-array fixnum (*)))
+  (w nil :type (simple-array fixnum (*)))
   (buf nil :type (simple-array (unsigned-byte 8) (64)))
   (buflen 0 :type fixnum)
   (total 0 :type integer))
 
+(defparameter +sha256-init+ '(#x6a09e667 #xbb67ae85 #x3c6ef372 #xa54ff53a
+                               #x510e527f #x9b05688c #x1f83d9ab #x5be0cd19))
+
 (defun sha256-init (ctx)
-  (replace (sha256-ctx-h ctx) '(#x6a09e667 #xbb67ae85 #x3c6ef372 #xa54ff53a
-                                #x510e527f #x9b05688c #x1f83d9ab #x5be0cd19))
+  #-modus-limb26 (replace (sha256-ctx-h ctx) +sha256-init+)
+  #+modus-limb26 (loop for v in +sha256-init+ for i from 0 do (%l16-split-into (sha256-ctx-h ctx) (* 2 i) v 2))
   (setf (sha256-ctx-buflen ctx) 0 (sha256-ctx-total ctx) 0)
   ctx)
 
 (defmacro with-sha256 ((ctx) &body body)
   "Bind CTX to an initialised SHA-256 context over fixed scratch for BODY."
   (let ((h (gensym "H")) (w (gensym "W")) (b (gensym "B")))
-    `(gossamer:with-fixed-scratch ((,h :fixnums 8) (,w :fixnums 64) (,b :octets 64))
+    `(gossamer:with-fixed-scratch ((,h :fixnums ,+sha256-h-len+) (,w :fixnums ,+sha256-w-len+) (,b :octets 64))
        (let ((,ctx (sha256-init (%make-sha256-ctx ,h ,w ,b))))
          ,@body))))
 
@@ -63,8 +71,8 @@
 ;;; state copied per event.  Secrets go through WITH-SHA256 instead.
 (defun make-sha256-state ()
   "A fresh SHA-256 context on the heap, initialised.  For public data only."
-  (sha256-init (%make-sha256-ctx (make-array 8 :element-type 'fixnum :initial-element 0)
-                                 (make-array 64 :element-type 'fixnum :initial-element 0)
+  (sha256-init (%make-sha256-ctx (make-array +sha256-h-len+ :element-type 'fixnum :initial-element 0)
+                                 (make-array +sha256-w-len+ :element-type 'fixnum :initial-element 0)
                                  (make-array 64 :element-type '(unsigned-byte 8) :initial-element 0))))
 
 (defun sha256-copy-state (from to)
@@ -110,6 +118,41 @@
         (acc 0 a) (acc 1 b) (acc 2 c) (acc 3 d) (acc 4 e) (acc 5 f) (acc 6 g) (acc 7 hh))))
   nil)
 
+;;; :MODUS-LIMB26: the same rounds on 16-bit limbs (limb16.lisp); replaces the above.
+#+modus-limb26
+(progn
+(defvar *%s2-k* (%l16-table +sha256-k+ 2) "+SHA256-K+ as 128 16-bit limbs.")
+
+(defun %sha256-block (h w data off)
+  "Compress DATA[OFF, OFF+64) into H (16 limbs), W the schedule (128 limbs)."
+  (let ((kv *%s2-k*))
+    (dotimes (i 32)
+      (let ((j (+ off (* 2 i))))
+        (setf (aref w i) (logior (ash (aref data j) 8) (aref data (+ j 1))))))
+    (with-l16 (2 ())
+      (loop for i from 16 below 64 do
+        (l16-let ((x (ref w (- i 15))) (y (ref w (- i 2)))
+                  (s0 (xor (rotr x 7) (rotr x 18) (shr x 3)))
+                  (s1 (xor (rotr y 17) (rotr y 19) (shr y 10))))
+          (:store w i (add (ref w (- i 16)) s0 (ref w (- i 7)) s1)))))
+    (with-l16 (2 (a b c d e f g hh))
+      (l16-let () (a (ref h 0)) (b (ref h 1)) (c (ref h 2)) (d (ref h 3))
+                  (e (ref h 4)) (f (ref h 5)) (g (ref h 6)) (hh (ref h 7)))
+      (dotimes (i 64)
+        (l16-let ((s1 (xor (rotr e 6) (rotr e 11) (rotr e 25)))
+                  (ch (xor (and e f) (and (not e) g)))
+                  (t1 (add hh s1 ch (ref kv i) (ref w i)))
+                  (s0 (xor (rotr a 2) (rotr a 13) (rotr a 22)))
+                  (maj (xor (and a b) (and a c) (and b c)))
+                  (t2 (add s0 maj)))
+          (hh g) (g f) (f e) (e (add d t1)) (d c) (c b) (b a) (a (add t1 t2))))
+      (l16-let () (:store h 0 (add (ref h 0) a)) (:store h 1 (add (ref h 1) b))
+                  (:store h 2 (add (ref h 2) c)) (:store h 3 (add (ref h 3) d))
+                  (:store h 4 (add (ref h 4) e)) (:store h 5 (add (ref h 5) f))
+                  (:store h 6 (add (ref h 6) g)) (:store h 7 (add (ref h 7) hh)))))
+  nil)
+)
+
 (defun sha256-update (ctx data &key (start 0) end)
   "Hash DATA[START,END) into CTX.  DATA is read in place."
   (let* ((end (or end (length data)))
@@ -140,12 +183,17 @@
     (fill buf 0 :start (sha256-ctx-buflen ctx))
     (dotimes (i 8) (setf (aref buf (- 63 i)) (logand #xff (ash bitlen (* -8 i)))))
     (%sha256-block h w buf 0)
+    #-modus-limb26
     (dotimes (i 8)
       (let ((v (aref h i)) (o (+ start (* i 4))))
         (setf (aref out o) (logand #xff (ash v -24))
               (aref out (+ o 1)) (logand #xff (ash v -16))
               (aref out (+ o 2)) (logand #xff (ash v -8))
               (aref out (+ o 3)) (logand #xff v))))
+    #+modus-limb26
+    (dotimes (i 16)
+      (let ((v (aref h i)) (o (+ start (* i 2))))
+        (setf (aref out o) (ash v -8) (aref out (+ o 1)) (logand #xff v))))
     (gossamer:wipe buf h w)
     out))
 

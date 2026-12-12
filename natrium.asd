@@ -30,6 +30,7 @@
     :serial t
     :components ((:file "packages")
                  (:file "util")
+                 (:file "limb16" :if-feature :modus-limb26) ; 16-bit limbs for SHA-2 on 31-bit fixnums
                  (:file "sha256")
                  (:file "sha512")
                  (:file "hmac")
@@ -43,7 +44,7 @@
   :author "ynniv"
   :license "MIT"
   :depends-on ("natrium/core")
-  :components ((:module "src" :components ((:file "chacha20")))))
+  :components ((:module "src" :components ((:file "chacha20")))))   ; limb16.lisp comes with natrium/core
 
 (defsystem "natrium"
   :description "A dependency-free, portable Common Lisp implementation of the

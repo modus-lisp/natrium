@@ -117,7 +117,9 @@ heap bignum."
 ;;; low bits are masked BEFORE shifting left, so no intermediate exceeds 2^32
 ;;; except the carry sums (< 6 * 2^32).  The portable definition above stays
 ;;; the oracle; this one replaces it on modus only (last definition wins).
-#+modus
+;;; Where a fixnum is 31 bits (:MODUS-LIMB26) a u32 half is a bignum too: the
+;;; section after this one takes 16-bit limbs instead.
+#+(and modus (not modus-limb26))
 (progn
 (defmacro %s5-hi-ror (h l n)
   "HI half of the 64-bit rotate-right of (H,L) by constant N, 0 < N < 64."
@@ -217,6 +219,53 @@ heap bignum."
   (dotimes (b nbytes)
     (let ((half (aref hv (floor b 4))) (sh (* -8 (- 3 (mod b 4)))))
       (setf (aref out (+ start b)) (logand #xff (ash half sh))))))
+)
+
+;;; --- :MODUS-LIMB26: 64-bit words as four 16-bit limbs (limb16.lisp) -------
+#+modus-limb26
+(progn
+(defvar *%s5-k* (%l16-table +sha512-k+ 4) "+SHA512-K+ as 320 16-bit limbs.")
+
+(defconstant +sha512-h-len+ 32)
+(defconstant +sha512-w-len+ 320)
+(defconstant +sha512-h-kind+ :fixnums)
+
+(defun %sha512-set-init (hv init)
+  (dotimes (i 8) (%l16-split-into hv (* 4 i) (aref init i) 4)))
+
+(defun %sha512-block (h w data off)
+  "SHA-512 compression of DATA[OFF,OFF+128) on 16-bit limbs: H 32 limbs, W 320."
+  (let ((kv *%s5-k*))
+    (dotimes (i 64)
+      (let ((j (+ off (* 2 i))))
+        (setf (aref w i) (logior (ash (aref data j) 8) (aref data (+ j 1))))))
+    (with-l16 (4 ())
+      (loop for i from 16 below 80 do
+        (l16-let ((x (ref w (- i 15))) (y (ref w (- i 2)))
+                  (s0 (xor (rotr x 1) (rotr x 8) (shr x 7)))
+                  (s1 (xor (rotr y 19) (rotr y 61) (shr y 6))))
+          (:store w i (add (ref w (- i 16)) s0 (ref w (- i 7)) s1)))))
+    (with-l16 (4 (a b c d e f g hh))
+      (l16-let () (a (ref h 0)) (b (ref h 1)) (c (ref h 2)) (d (ref h 3))
+                  (e (ref h 4)) (f (ref h 5)) (g (ref h 6)) (hh (ref h 7)))
+      (dotimes (i 80)
+        (l16-let ((s1 (xor (rotr e 14) (rotr e 18) (rotr e 41)))
+                  (ch (xor (and e f) (and (not e) g)))
+                  (t1 (add hh s1 ch (ref kv i) (ref w i)))
+                  (s0 (xor (rotr a 28) (rotr a 34) (rotr a 39)))
+                  (maj (xor (and a b) (and a c) (and b c)))
+                  (t2 (add s0 maj)))
+          (hh g) (g f) (f e) (e (add d t1)) (d c) (c b) (b a) (a (add t1 t2))))
+      (l16-let () (:store h 0 (add (ref h 0) a)) (:store h 1 (add (ref h 1) b))
+                  (:store h 2 (add (ref h 2) c)) (:store h 3 (add (ref h 3) d))
+                  (:store h 4 (add (ref h 4) e)) (:store h 5 (add (ref h 5) f))
+                  (:store h 6 (add (ref h 6) g)) (:store h 7 (add (ref h 7) hh)))))
+  nil)
+
+(defun %sha512-out (hv out start nbytes)
+  (dotimes (b nbytes)
+    (let ((limb (aref hv (floor b 2))))
+      (setf (aref out (+ start b)) (if (evenp b) (ash limb -8) (logand #xff limb))))))
 )
 
 ;;; --- streaming (both backends) ------------------------------------------
