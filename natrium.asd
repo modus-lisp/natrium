@@ -37,6 +37,14 @@
                  (:file "entropy")
                  (:file "drbg")))))
 
+(defsystem "natrium/chacha20"
+  :description "ChaCha20 alone, on natrium/core: what NIP-44 v2 payloads need (with natrium/core's
+                HMAC and HKDF), without the rest of the ciphers, curves and digests."
+  :author "ynniv"
+  :license "MIT"
+  :depends-on ("natrium/core")
+  :components ((:module "src" :components ((:file "chacha20")))))
+
 (defsystem "natrium"
   :description "A dependency-free, portable Common Lisp implementation of the
                 modern constant-time crypto suite (the NaCl/libsodium primitive
@@ -50,7 +58,7 @@
   :version "0.1.0"
   :author "ynniv"
   :license "MIT"
-  :depends-on ("natrium/core")
+  :depends-on ("natrium/core" "natrium/chacha20")
   :serial t
   :components
   ((:module "src"
@@ -60,7 +68,6 @@
                  (:file "blake2b")
                  (:file "argon2")
                  (:file "pbkdf2")
-                 (:file "chacha20")
                  (:file "poly1305")
                  (:file "aead")
                  (:file "aes")
