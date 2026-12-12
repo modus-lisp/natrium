@@ -128,6 +128,78 @@
                  (word 12 x12 i12) (word 13 x13 i13) (word 14 x14 i14) (word 15 x15 i15))))
     out))
 
+;;; --- :MODUS-LIMB26: the rounds on 16-bit limbs (limb16.lisp) ---------------
+;;; Where a fixnum is 31 bits a u32 is a bignum, and every add and rotate above conses.
+;;; Here the state is 32 limbs, (HI LO) per word, in a simple-vector; a column round
+;;; and a diagonal round are each one function over locals (four quarter-rounds
+;;; inline), twenty calls a block.  Inlining all twenty rounds made one function too
+;;; large for the Palm's in-image compiler; a function per quarter-round was 5x slower
+;;; on i386 than this.  Replaces %CHACHA20-XOR above; the other entry points are
+;;; rarely used and stay as they are.
+#+modus-limb26
+(progn
+(defmacro %cc-half-round (name &rest quads)
+  "Define NAME, four quarter-rounds QUADS (word indices) over the 32-limb state vector."
+  (let ((words (remove-duplicates (apply #'append quads))))
+    (flet ((w (i) (intern (format nil "W~d" i) :natrium)))
+      `(defun ,name (st)
+         (with-l16 (2 ,(mapcar #'w words))
+           (l16-let () ,@(mapcar (lambda (i) `(,(w i) (ref st ,i))) words))
+           ,@(loop for (a b c d) in quads
+                   collect `(l16-let ((a1 (add ,(w a) ,(w b))) (d1 (rotr (xor ,(w d) a1) 16))
+                                      (c1 (add ,(w c) d1)) (b1 (rotr (xor ,(w b) c1) 20))
+                                      (a2 (add a1 b1)) (d2 (rotr (xor d1 a2) 24))
+                                      (c2 (add c1 d2)) (b2 (rotr (xor b1 c2) 25)))
+                              (,(w a) a2) (,(w b) b2) (,(w c) c2) (,(w d) d2)))
+           (l16-let () ,@(mapcar (lambda (i) `(:store st ,i ,(w i))) words)))
+         nil))))
+
+(%cc-half-round %chacha20-columns (0 4 8 12) (1 5 9 13) (2 6 10 14) (3 7 11 15))
+(%cc-half-round %chacha20-diagonals (0 5 10 15) (1 6 11 12) (2 7 8 13) (3 4 9 14))
+
+(defun %chacha20-xor (key data start end out ostart counter original na nb nc)
+  (declare (type u8v key data out) (type fixnum start end ostart))
+  (let ((len (- end start))
+        (init (make-array 32 :initial-element 0))   ; the block's initial state, limbs
+        (st (make-array 32 :initial-element 0)))
+    (loop for i below 4 for c in '(#x61707865 #x3320646e #x79622d32 #x6b206574)
+          do (%l16-split-into init (* 2 i) c 2))
+    (dotimes (i 8)
+      (let ((j (* 4 i)))
+        (setf (svref init (+ 8 (* 2 i))) (logior (ash (aref key (+ j 3)) 8) (aref key (+ j 2)))
+              (svref init (+ 9 (* 2 i))) (logior (ash (aref key (+ j 1)) 8) (aref key j)))))
+    (loop for base from 0 below len by 64
+          for ctr from counter
+          do (loop for i from 12 for w in (list (ldb (byte 32 0) ctr)
+                                                (if original (ldb (byte 32 32) ctr) na)
+                                                (if original na nb)
+                                                (if original nb nc))
+                   do (setf (svref init (* 2 i)) (ldb (byte 16 16) w)
+                            (svref init (1+ (* 2 i))) (ldb (byte 16 0) w)))
+             (replace st init)
+             (dotimes (r 10) (%chacha20-columns st) (%chacha20-diagonals st))
+             (dotimes (i 16)
+               ;; keystream word I = round word + initial word, XORed over its four bytes
+               ;; of DATA (fewer at the message's end)
+               (let* ((sl (+ (svref st (1+ (* 2 i))) (svref init (1+ (* 2 i)))))
+                      (vh (logand (+ (svref st (* 2 i)) (svref init (* 2 i)) (ash sl -16)) #xffff))
+                      (vl (logand sl #xffff))
+                      (o (+ base (* 4 i))))
+                 (if (<= (+ o 4) len)
+                     (let ((d (+ start o)) (e (+ ostart o)))
+                       (setf (aref out e) (logxor (aref data d) (logand vl #xff))
+                             (aref out (+ e 1)) (logxor (aref data (+ d 1)) (ash vl -8))
+                             (aref out (+ e 2)) (logxor (aref data (+ d 2)) (logand vh #xff))
+                             (aref out (+ e 3)) (logxor (aref data (+ d 3)) (ash vh -8))))
+                     (loop for j from 0 below (- len o)
+                           do (setf (aref out (+ ostart o j))
+                                    (logxor (aref data (+ start o j))
+                                            (logand (if (< j 2) (ash vl (* -8 j)) (ash vh (* -8 (- j 2))))
+                                                    #xff))))))))
+    (fill st 0) (fill init 0)                        ; key material
+    out))
+)
+
 (defun chacha20 (key nonce data &key (counter 1))
   "ChaCha20 keystream XOR (RFC 8439 2.4).  KEY 32 bytes, NONCE 12 bytes, DATA a
    byte vector.  Returns fresh DATA XOR keystream; the same call decrypts.
