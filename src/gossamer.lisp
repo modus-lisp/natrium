@@ -317,12 +317,17 @@ arrived on the heap (from a file, a socket) into fixed memory once, at the edge.
 ;;; ---------------------------------------------------------------------------
 
 (defvar *pool* (make-hash-table :test 'equal))
-(defvar *pool-lock* #+sb-thread (sb-thread:make-mutex :name "fixed pool") #-sb-thread nil)
+;; :NATRIUM-SINGLE-THREAD is for an image with one thread (the Palm signer): there the
+;; lock would only cost, and on modus naming SB-THREAD installs the whole SBCL shim
+;; surface into the image.
+(defvar *pool-lock*
+  #+(and sb-thread (not natrium-single-thread)) (sb-thread:make-mutex :name "fixed pool")
+  #-(and sb-thread (not natrium-single-thread)) nil)
 (defvar *pool-allocated* 0)
 
 (defmacro %with-pool-lock (&body body)
-  #+sb-thread `(sb-thread:with-mutex (*pool-lock*) ,@body)
-  #-sb-thread `(progn ,@body))
+  #+(and sb-thread (not natrium-single-thread)) `(sb-thread:with-mutex (*pool-lock*) ,@body)
+  #-(and sb-thread (not natrium-single-thread)) `(progn ,@body))
 
 (defun %element-type (kind)
   (ecase kind (:octets '(unsigned-byte 8)) (:ub64 '(unsigned-byte 64)) (:fixnums 'fixnum)))
