@@ -374,10 +374,13 @@ already bound to fixed memory.  The fresh-scratch macros then bind nothing.")
 
 (defmacro with-fresh-scratch (&body body)
   "Bind this module's scratch to fresh buffers for BODY (per-thread safety) -- or,
-inside a secret scope, keep the fixed buffers already bound."
+inside a secret scope, keep the fixed buffers already bound.  The bindings live
+in one function, %CALL-WITH-FRESH-SCRATCH: expanded in place they made every user
+tens of KB of code (on modus 32-bit, about 40 KB of bytecode per use)."
   (let ((f (gensym "BODY")))
     `(flet ((,f () ,@body))
-       (if *secret-scope* (,f) (%with-fresh-scratch-buffers (,f))))))
+       (declare (dynamic-extent (function ,f)))
+       (%call-with-fresh-scratch (function ,f)))))
 
 (defmacro %with-fresh-scratch-buffers (&body body)
   `(let ((*fmul-scratch* (make-array 8 :element-type '(unsigned-byte 64)))
@@ -398,6 +401,9 @@ inside a secret scope, keep the fixed buffers already bound."
          (*mont-scratch* (make-array 9 :element-type '(unsigned-byte 64) :initial-element 0))
          (*n-acc* (mkfe)) (*n-base* (mkfe)) (*n-out* (mkfe)))
      ,@body))
+
+(defun %call-with-fresh-scratch (fn)
+  (if *secret-scope* (funcall fn) (%with-fresh-scratch-buffers (funcall fn))))
 
 ;; Build the static generator wNAF table and beta now (read-only thereafter →
 ;; race-free; on modus a worker thread may not store its own objects into these

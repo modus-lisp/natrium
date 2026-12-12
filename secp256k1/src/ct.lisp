@@ -405,9 +405,13 @@ an integer."
    CT-CADD! bottoms out in FMUL!/FADD! and those have their own module-level
    buffers.  Binding only one of the two leaves the other shared, which fails
    exactly as loudly as binding neither — so this macro is deliberately
-   sufficient on its own rather than something callers must remember to pair."
-  `(with-fresh-scratch
-     (%with-ct-buffers-only ,@body)))
+   sufficient on its own rather than something callers must remember to pair.
+   The bindings live in one function, %CALL-WITH-FRESH-CT-SCRATCH (see
+   WITH-FRESH-SCRATCH)."
+  (let ((f (gensym "BODY")))
+    `(flet ((,f () ,@body))
+       (declare (dynamic-extent (function ,f)))
+       (%call-with-fresh-ct-scratch (function ,f)))))
 
 (defmacro %with-ct-buffers-only (&body body)
   "Inside WITH-SECRET-SCRATCH the buffers are already bound to fixed memory, and
@@ -425,6 +429,9 @@ moving heap -- so in a secret scope this binds nothing."
          (*ct-sx* (mkfe)) (*ct-sy* (mkfe)) (*ct-sz* (mkfe))
          (*ct-zinv* (mkfe)) (*ct-rx* (mkfe)) (*ct-ry* (mkfe)))
      ,@body))
+
+(defun %call-with-fresh-ct-scratch (fn)
+  (with-fresh-scratch (%with-ct-buffers-only (funcall fn))))
 
 ;; Build the generator table at load time, so a first concurrent call can't have
 ;; two threads constructing it at once.

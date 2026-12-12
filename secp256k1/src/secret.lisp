@@ -45,13 +45,15 @@
              *ct-t0* *ct-t1* *ct-t2* *ct-t3* *ct-t4* *ct-selx* *ct-sely* *ct-selz*
              *ct-ax* *ct-ay* *ct-az* *ct-sx* *ct-sy* *ct-sz* *ct-zinv* *ct-rx* *ct-ry*)))))
 
-(defmacro with-secret-scratch (&body body)
+(defmacro %with-secret-scratch-inline (&body body)
   "Run BODY with every scratch buffer bound to a fixed buffer, wiped on exit."
   (let ((specs +secret-scratch-specs+))
     `(let (,@(loop for (sym kind n) in specs collect `(,sym (gossamer:acquire ,kind ,n)))
            (*secret-scope* t))
        (unwind-protect (progn ,@body)
          ,@(loop for (sym kind n) in specs collect `(gossamer:release ,kind ,n ,sym))))))
+
+(defun %call-with-secret-scratch (fn) (%with-secret-scratch-inline (funcall fn)))
 
 (defun %fe-scratch () (gossamer:acquire :ub64 4))
 (defun %fe-release (fe) (gossamer:release :ub64 4 fe))
@@ -82,12 +84,14 @@
     *ct-ax* *ct-ay* *ct-az* *ct-sx* *ct-sy* *ct-sz* *ct-zinv* *ct-rx* *ct-ry*
     *n-acc* *n-base* *n-out*))
 
-(defmacro with-secret-scratch (&body body)
+(defmacro %with-secret-scratch-inline (&body body)
   `(with-fresh-ct-scratch
      (let ((*secret-scope* t))
        (unwind-protect (progn ,@body)
          (dolist (s +secret-wipe-specials+)
            (let ((v (symbol-value s))) (when (arrayp v) (fill v 0))))))))
+
+(defun %call-with-secret-scratch (fn) (%with-secret-scratch-inline (funcall fn)))
 
 (defun %fe-scratch () (mkfe))
 (defun %fe-release (fe) (fill fe 0))
@@ -223,6 +227,15 @@ outside [1, n-1]."
 for infinity."
   (%sw-nibbles! nib w)
   (%ct-mul-g-nib nib))
+
+(defmacro with-secret-scratch (&body body)
+  "Run BODY with every scratch buffer bound to fixed (or, on modus, fresh) memory,
+wiped on exit.  The bindings live in one function, %CALL-WITH-SECRET-SCRATCH: in
+place, each use was about 100 KB of bytecode on modus 32-bit."
+  (let ((f (gensym "BODY")))
+    `(flet ((,f () ,@body))
+       (declare (dynamic-extent (function ,f)))
+       (%call-with-secret-scratch (function ,f)))))
 
 (defun secp-pubkey (seckey)
   "The public key point (x . y) for SECKEY, a fixed 32-byte private key.  For a
