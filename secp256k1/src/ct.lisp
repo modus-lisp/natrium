@@ -110,6 +110,18 @@ than touching the secret bignum 64 times (which would leak its magnitude)."
           (setf (aref d (+ (* i 16) j))      (logand (ash lo (* -4 j)) 15)
                 (aref d (+ (* i 16) 8 j))    (logand (ash hi (* -4 j)) 15)))))))
 
+;; I->FE peels limbs with LOGAND/ASH, and SBCL takes a different path for a
+;; FIXNUM than for a BIGNUM (and ASH's cost follows the bignum's length).  Adding
+;; 2^256 first makes every intermediate in that peel a bignum of the SAME length
+;; whatever K is (K+2^256 in [2^256, 2^257)), so the per-limb fixnum/bignum test
+;; always goes the same way.  The discarded fifth limb is the 1 we added.
+(defvar *ct-2^256* (ash 1 256))
+
+;; The group order N as limbs, for %CT-SCALAR-REDUCE.  Both specials sit above
+;; their first use so the functions are compiled with them declared.
+#+modus-mul-split
+(defvar *ct-n-limbs* (i->fe #xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141))
+
 #+modus-mul-split
 (defun %ct-nibbles (k)
   "The 64 base-16 digits of K (0 <= K < 2^256), index = window number.  As on
@@ -197,13 +209,6 @@ callers use the fixed-buffer entry points in SECRET.LISP instead."
         (n #xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141))
     (dotimes (i 8 v) (setf (aref v i) (logand n #xFFFFFFFF) n (ash n -32)))))
 
-;; I->FE peels limbs with LOGAND/ASH, and SBCL takes a different path for a
-;; FIXNUM than for a BIGNUM (and ASH's cost follows the bignum's length).  Adding
-;; 2^256 first makes every intermediate in that peel a bignum of the SAME length
-;; whatever K is (K+2^256 in [2^256, 2^257)), so the per-limb fixnum/bignum test
-;; always goes the same way.  The discarded fifth limb is the 1 we added.
-(defvar *ct-2^256* (ash 1 256))
-
 #-modus-mul-split
 (defun %ct-scalar-reduce (k)
   "K mod n for 0 <= K < 2^256, as an FE (4x64 limbs), branch-free in K.
@@ -249,9 +254,6 @@ Every intermediate is a fixnum."
       (dotimes (i +nlimbs+ out)
         (setf (svref out i)
               (logxor (svref d i) (logand mask (logxor (svref kf i) (svref d i)))))))))
-
-#+modus-mul-split
-(defvar *ct-n-limbs* (i->fe #xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141))
 
 #-modus-mul-split
 (defun %ct-fe-nibbles (kf)
