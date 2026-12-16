@@ -87,6 +87,11 @@ fixed memory, or for tests).  Never true in production on the secret path.")
   (defconstant +ctl-size+ 8192)
   (defvar *ctl* 0 "Raw address of the arena's control page; 0 when there is no arena.")
   (defvar *arena-source* nil "Where the arena's chunks come from: :MMAP, :STATIC or NIL.")
+  (defvar *no-arena* nil
+    "True once this boot is known to have no room for an arena: the board's static region was asked
+and refused.  (It never grows, so the answer stands until a restore.)  Without this every ACQUIRE and
+RELEASE looked for an arena again -- package and symbol lookups by name, the machine's name searched --
+which on a board without one cost more than the hash the buffer was for.")
 
   (defun %baked (name)
     "A function baked into the modus image, or NIL.  Syscalls are issued through one:
@@ -118,20 +123,30 @@ macOS has neither MADV_DONTDUMP nor MADV_WIPEONFORK."
                  ((or (search "aarch64" m) (search "arm64" m))
                   (if (%darwin-host-p) '(222 1020 nil) '(222 228 233)))))))
 
+  (defun %no-mmap-machine-p ()
+    "True on a machine known to have no entry in %ARENA-NUMBERS, whatever the system."
+    (let ((m (string-downcase (or (ignore-errors (machine-type)) ""))))
+      (and (plusp (length m))
+           (not (search "x86_64" m)) (not (search "aarch64" m)) (not (search "arm64" m)))))
+
   (defun %arena-available-p ()
     ;; The init at load time can run before the image's syscall path is bound (then it
     ;; takes the static branch and gets nothing), so the first use retries it.
-    (when (zerop *ctl*) (%arena-init))
-    (/= *ctl* 0))
+    (cond ((/= *ctl* 0) t)
+          (*no-arena* nil)
+          (t (%arena-init) (/= *ctl* 0))))
 
   (defconstant +static-chunk+ (* 256 1024)
     "A bare-metal arena chunk: the static region is a few MB for everything that must
 not move, so it is taken a little at a time.")
 
   (defun %static-chunk (size)
-    "Raw address of SIZE zeroed bytes of the board's static region, or NIL."
+    "Raw address of SIZE zeroed bytes of the board's static region, or NIL.  The second value is
+true when there is a region to ask (so NIL is its answer, not a lookup made too early)."
     (let ((f (%baked "%STATIC-ALLOC")))
-      (and f (let ((a (funcall f size))) (and (integerp a) (> a 0) a)))))
+      (if f
+          (let ((a (funcall f size))) (values (and (integerp a) (> a 0) a) t))
+          (values nil nil))))
 
   (defun %on-restore (fn)
     "Run FN after this image is saved and restored (modus's restore hooks), if it can."
@@ -160,8 +175,11 @@ a forked child.  Returns the raw address."
     (when (zerop *ctl*)
       (cond ((and (%arena-numbers) (%baked "%GC-SAFE-BLOCK-6"))
              (setf *ctl* (%mmap-secret +ctl-size+) *arena-source* :mmap))
-            (t (let ((raw (%static-chunk +ctl-size+)))
-                 (when raw (setf *ctl* raw *arena-source* :static)))))))
+            (t (multiple-value-bind (raw asked) (%static-chunk +ctl-size+)
+                 (cond (raw (setf *ctl* raw *arena-source* :static))
+                       ;; where there is an mmap path it may only not be bound yet: keep trying.
+                       ;; (:LINUX in *FEATURES* does not tell: a bare board's image has it too.)
+                       ((and asked (%no-mmap-machine-p)) (setf *no-arena* t))))))))
 
   (defun %arena-lock ()
     (let ((a *ctl*))
@@ -256,7 +274,7 @@ link), then the elements.  Lock held."
 
   (%arena-init)
   ;; a restored image has none of the saved one's arena: start another
-  (%on-restore (lambda () (setf *ctl* 0) (%arena-init))))
+  (%on-restore (lambda () (setf *ctl* 0 *no-arena* nil) (%arena-init))))
 
 ;;; ---------------------------------------------------------------------------
 ;;; Allocation (long-lived: keys, pool slabs).
@@ -316,7 +334,31 @@ arrived on the heap (from a file, a socket) into fixed memory once, at the edge.
 ;;; when it is released, so whatever is in the pool is zero.
 ;;; ---------------------------------------------------------------------------
 
-(defvar *pool* (make-hash-table :test 'equal))
+;;; The free lists: one for each kind and length.  Short buffers (every hash, MAC and field
+;;; scratch) are found by index; the rest by one EQL lookup.
+(defconstant +pool-short+ 384 "Lengths below this have a free list of their own in *POOL-SHORT*.")
+(defvar *pool-short* (make-array (* 3 +pool-short+) :initial-element nil))
+(defvar *pool-long* (make-hash-table) "3 x length + the kind's index -> free list.")
+
+(declaim (inline %pool-index))
+(defun %pool-index (kind n)
+  (+ (* 3 n) (ecase kind (:octets 0) (:fixnums 1) (:ub64 2))))
+
+(defun %pool-pop (kind n)
+  "A free buffer of KIND and length N, or NIL.  Pool lock held."
+  (let ((i (%pool-index kind n)))
+    (if (< n +pool-short+)
+        (let ((l (svref *pool-short* i)))
+          (when l (setf (svref *pool-short* i) (cdr l)) (car l)))
+        (pop (gethash i *pool-long*)))))
+
+(defun %pool-push (kind n buffer)
+  "Put the wiped BUFFER back.  Pool lock held."
+  (let ((i (%pool-index kind n)))
+    (if (< n +pool-short+)
+        (push buffer (svref *pool-short* i))
+        (push buffer (gethash i *pool-long*)))))
+
 ;; :NATRIUM-SINGLE-THREAD is for an image with one thread (the Palm signer): there the
 ;; lock would only cost, and on modus naming SB-THREAD installs the whole SBCL shim
 ;; surface into the image.
@@ -334,15 +376,14 @@ arrived on the heap (from a file, a socket) into fixed memory once, at the edge.
 
 (defun %acquire (kind n)
   #+modus (when (%arena-available-p) (return-from %acquire (%arena-acquire kind n)))
-  (let ((key (cons kind n)))
-    (or (%with-pool-lock (pop (gethash key *pool*)))
-        (progn (%with-pool-lock (incf *pool-allocated*))
-               (%alloc n (%element-type kind))))))
+  (or (%with-pool-lock (%pool-pop kind n))
+      (progn (%with-pool-lock (incf *pool-allocated*))
+             (%alloc n (%element-type kind)))))
 
 (defun %release (kind n buffer)
   #+modus (when (%arena-available-p) (return-from %release (%arena-release kind n buffer)))
   (fill buffer 0)
-  (%with-pool-lock (push buffer (gethash (cons kind n) *pool*))))
+  (%with-pool-lock (%pool-push kind n buffer)))
 
 (defun acquire (kind n)
   "A zeroed fixed buffer of KIND (:octets :ub64 :fixnums) and length N from the pool.
@@ -401,7 +442,8 @@ buffers, never OWNER.  Call DISOWN before freeing the buffers yourself.  Returns
             (return-from pool-stats (values (%ctl 24) (%ctl 32))))
   (%with-pool-lock
     (values *pool-allocated*
-            (loop for v being the hash-values of *pool* sum (length v)))))
+            (+ (loop for v across *pool-short* sum (length v))
+               (loop for v being the hash-values of *pool-long* sum (length v))))))
 
 (defmacro with-fixed-scratch ((&rest specs) &body body)
   "SPECS are (VAR KIND LENGTH), KIND one of :OCTETS :UB64 :FIXNUMS.  Each VAR is bound
