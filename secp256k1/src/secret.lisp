@@ -327,32 +327,46 @@ Signals if the sum is zero."
 ;;; ---------------------------------------------------------------------------
 
 (defun secp256k1-fast.schnorr:pubkey-xonly (seckey)
-  "32-byte x-only public key of SECKEY (fixed 32 bytes)."
-  (let ((out (make-array 32 :element-type '(unsigned-byte 8))))
+  "32-byte x-only public key of SECKEY (fixed 32 bytes); the second value is the full
+point's Y parity, 1 if odd -- with the X, the key SCHNORR-SIGN may be handed (PUB33)
+so that it need not make d*G again."
+  (let ((out (make-array 32 :element-type '(unsigned-byte 8))) (odd 0))
     (with-secret-scratch
       (%with-key-words (w tmp seckey)
         (gossamer:with-fixed-scratch ((nib :fixnums 64))
           (%mul-g-words w nib)
-          (%fe-store! out *ct-rx* tmp))))
-    out))
+          (%fe-store! out *ct-rx* tmp)
+          (setq odd (%fe-odd-p *ct-ry* tmp)))))
+    (values out odd)))
 
 (defvar +zero32+ (make-array 32 :element-type '(unsigned-byte 8) :initial-element 0))
 
-(defun secp256k1-fast.schnorr:schnorr-sign (seckey msg &optional (aux +zero32+))
+(defun secp256k1-fast.schnorr:schnorr-sign (seckey msg &optional (aux +zero32+) pub33)
   "BIP-340 signature (64 bytes) of MSG (any length; 32 bytes is the usual hash) under
 SECKEY, a fixed 32-byte private key.
 AUX is the 32-byte auxiliary randomness (zeros by default, as BIP-340 permits;
-pass fresh random bytes for side-channel hardening)."
+pass fresh random bytes for side-channel hardening).
+PUB33, if given, is SECKEY's own public key, compressed (2 or 3 for the Y parity, then
+the X): the d*G that is otherwise made again for every signature, half its cost.  It
+MUST be SECKEY's -- PUBKEY-XONLY's two values, kept beside the key since it was made:
+the nonce hashes it, and signing under a wrong one can give away the key (BIP-340,
+\"Signing with a precomputed public key\")."
   (unless (= (length aux) 32) (error "BIP-340 aux must be 32 bytes"))
+  (when pub33
+    (unless (and (= (length pub33) 33) (member (aref pub33 0) '(2 3)))
+      (error "BIP-340: PUB33 must be a compressed public key (33 bytes, 2 or 3 first)")))
   (let ((sig (make-array 64 :element-type '(unsigned-byte 8))))
     (with-secret-scratch
       (%with-key-words (d tmp seckey)
         (gossamer:with-fixed-scratch ((nib :fixnums 64) (k :fixnums 8) (e :fixnums 8) (s :fixnums 8)
                                    (px :octets 32) (rx :octets 32) (tb :octets 32) (ah :octets 32)
                                    (rnd :octets 32) (eb :octets 32))
-          (%mul-g-words d nib)                                 ; P = d*G
-          (%fe-store! px *ct-rx* tmp)
-          (%sw-cneg! d (%fe-odd-p *ct-ry* tmp) tmp)            ; d <- n-d if P.y odd
+          (if pub33
+              (progn (replace px pub33 :start2 1)                ; P as the caller keeps it
+                     (%sw-cneg! d (logand (aref pub33 0) 1) tmp))
+              (progn (%mul-g-words d nib)                        ; P = d*G
+                     (%fe-store! px *ct-rx* tmp)
+                     (%sw-cneg! d (%fe-odd-p *ct-ry* tmp) tmp))) ; d <- n-d if P.y odd
           (%tagged-into "BIP0340/aux" (list aux) ah)
           (%sw-store! tb d)
           (dotimes (i 32) (setf (aref tb i) (logxor (aref tb i) (aref ah i))))
