@@ -42,9 +42,12 @@
 (defparameter +sha256-init+ '(#x6a09e667 #xbb67ae85 #x3c6ef372 #xa54ff53a
                                #x510e527f #x9b05688c #x1f83d9ab #x5be0cd19))
 
+#+modus-limb26
+(defvar *%sha256-init-l16* (%l16-table +sha256-init+ 2) "+SHA256-INIT+ as limbs, split once at load.")
+
 (defun sha256-init (ctx)
   #-modus-limb26 (replace (sha256-ctx-h ctx) +sha256-init+)
-  #+modus-limb26 (loop for v in +sha256-init+ for i from 0 do (%l16-split-into (sha256-ctx-h ctx) (* 2 i) v 2))
+  #+modus-limb26 (replace (sha256-ctx-h ctx) *%sha256-init-l16*)
   (setf (sha256-ctx-buflen ctx) 0 (sha256-ctx-total ctx) 0)
   ctx)
 
@@ -181,7 +184,7 @@
       (%sha256-block h w buf 0)
       (setf (sha256-ctx-buflen ctx) 0))
     (fill buf 0 :start (sha256-ctx-buflen ctx))
-    (dotimes (i 8) (setf (aref buf (- 63 i)) (logand #xff (ash bitlen (* -8 i)))))
+    (dotimes (i 8) (setf (aref buf (- 63 i)) (logand #xff bitlen) bitlen (ash bitlen -8)))
     (%sha256-block h w buf 0)
     #-modus-limb26
     (dotimes (i 8)

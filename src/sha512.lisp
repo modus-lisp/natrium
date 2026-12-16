@@ -230,8 +230,15 @@ heap bignum."
 (defconstant +sha512-w-len+ 320)
 (defconstant +sha512-h-kind+ :fixnums)
 
+;;; The initial states as limbs, split once when the file is loaded: splitting them for every hash is
+;;; 32 bignum shifts and masks, on these machines about half a compression.
+(defvar *%sha512-init-l16* (%l16-table +sha512-init+ 4))
+(defvar *%sha384-init-l16* (%l16-table +sha384-init+ 4))
+
 (defun %sha512-set-init (hv init)
-  (dotimes (i 8) (%l16-split-into hv (* 4 i) (aref init i) 4)))
+  (cond ((eq init +sha512-init+) (replace hv *%sha512-init-l16*))
+        ((eq init +sha384-init+) (replace hv *%sha384-init-l16*))
+        (t (dotimes (i 8) (%l16-split-into hv (* 4 i) (aref init i) 4)))))
 
 (defun %sha512-block (h w data off)
   "SHA-512 compression of DATA[OFF,OFF+128) on 16-bit limbs: H 32 limbs, W 320."
@@ -324,7 +331,7 @@ heap bignum."
       (%sha512-block h w buf 0)
       (setf (sha512-ctx-buflen ctx) 0))
     (fill buf 0 :start (sha512-ctx-buflen ctx))
-    (dotimes (i 16) (setf (aref buf (- 127 i)) (logand #xff (ash bitlen (* -8 i)))))
+    (dotimes (i 16) (setf (aref buf (- 127 i)) (logand #xff bitlen) bitlen (ash bitlen -8)))
     (%sha512-block h w buf 0)
     (%sha512-out h out start (sha512-ctx-nbytes ctx))
     (gossamer:wipe buf h w)
