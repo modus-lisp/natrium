@@ -301,26 +301,26 @@ those shapes when the old integer path is used (positive control)."
 
     ;; Constant-time property (deterministic): ct-mul-g must perform the SAME
     ;; number of point operations for every scalar.  We count the non-inlined
-    ;; ct-cadd! / %ct-select calls (the field ops below them are inlined, and
+    ;; ct-cadd! / %ct-select-tab calls (the field ops below them are inlined, and
     ;; fixed-count per call) across wildly different scalars; the variable-time
     ;; path is shown alongside to vary.
     (when (secp:ct-mul-g-available-p)
       (let ((n secp:*secp256k1-n*)
             (o-cadd (symbol-function 'secp::ct-cadd!))
-            (o-sel  (symbol-function 'secp::%ct-select))
+            (o-sel  (symbol-function 'secp::%ct-select-tab))
             (o-jadd (symbol-function 'secp::jadd!))
             (o-jdbl (symbol-function 'secp::jdbl!))
             (cadd 0) (sel 0) (jpt 0) (ct-profiles '()) (vt-counts '()))
         (secp:ct-mul-g 7)               ; warm the precomputed table
         (setf (symbol-function 'secp::ct-cadd!) (lambda (&rest a) (incf cadd) (apply o-cadd a))
-              (symbol-function 'secp::%ct-select) (lambda (&rest a) (incf sel) (apply o-sel a))
+              (symbol-function 'secp::%ct-select-tab) (lambda (&rest a) (incf sel) (apply o-sel a))
               (symbol-function 'secp::jadd!) (lambda (&rest a) (incf jpt) (apply o-jadd a))
               (symbol-function 'secp::jdbl!) (lambda (&rest a) (incf jpt) (apply o-jdbl a)))
         (unwind-protect
              (dolist (k (list 1 (1- n) (ash 1 255) (1+ (random n)) (1+ (random n)) (1+ (random n))))
                (setf cadd 0 sel 0) (secp:ct-mul-g k) (pushnew (cons cadd sel) ct-profiles :test #'equal)
                (setf jpt 0) (secp:secp-mul-point k (secp:secp-generator)) (pushnew jpt vt-counts))
-          (setf (symbol-function 'secp::ct-cadd!) o-cadd (symbol-function 'secp::%ct-select) o-sel
+          (setf (symbol-function 'secp::ct-cadd!) o-cadd (symbol-function 'secp::%ct-select-tab) o-sel
                 (symbol-function 'secp::jadd!) o-jadd (symbol-function 'secp::jdbl!) o-jdbl))
         (format t "  (ct-mul-g point-op profile: ~a;  variable-time counts: ~a)~%"
                 ct-profiles (sort (copy-list vt-counts) #'<))

@@ -11,8 +11,9 @@
 ;;;;   - complete (exception-free) projective addition (Renes-Costello-Batina
 ;;;;     2016, a=0): one unified formula used for BOTH adds and doublings, so
 ;;;;     there are no secret-dependent branches and no special cases;
-;;;;   - a fixed 4-bit window over all 64 nibbles of the 256-bit scalar (constant
-;;;;     256 doublings + 64 additions regardless of the scalar);
+;;;;   - a comb over all 64 nibbles of the 256-bit scalar: 16 tables of d*16^(4j)*G,
+;;;;     so 12 doublings + 64 additions regardless of the scalar (a plain 4-bit
+;;;;     window took 256 + 64);
 ;;;;   - a constant-time table read: every window scans all 16 entries and ORs in
 ;;;;     each limb ANDed with an all-ones-or-zero mask, so the secret nibble never
 ;;;;     indexes memory or reaches a branch.
@@ -49,20 +50,6 @@ P=Q and the identity (so it doubles too)."
     (fmul! oy oy t0) (fmul! t1 t1 oz) (fadd! oy t1 oy)
     (fmul! t0 t0 t3) (fmul! oz oz t4) (fadd! oz oz t0)))
 
-;;; precomputed table: T[i] = i*G as a projective point, i = 0..15.
-(defvar *ct-gtab* nil)
-
-(defun %ct-table ()
-  (or *ct-gtab*
-      (setf *ct-gtab*
-            (let ((tab (make-array 16)))
-              (dotimes (i 16 tab)
-                (let ((p (if (zerop i) *secp256k1-infinity* (secp-mul-point i (secp-generator)))))
-                  (setf (aref tab i)
-                        (if (secp-inf-p p)
-                            (vector (i->fe 0) (i->fe 1) (i->fe 0))             ; identity
-                            (vector (i->fe (secp-x p)) (i->fe (secp-y p)) (i->fe 1))))))))))
-
 (declaim (inline %ct-eq))
 (defun %ct-eq (a b)
   "1 if small non-negative fixnums A=B, else 0 — branchlessly."
@@ -71,24 +58,6 @@ P=Q and the identity (so it doubles too)."
     (- 1 (logand (ash (logior x (- x)) -62) 1))))
 
 (defvar *ct-selx* (mkfe)) (defvar *ct-sely* (mkfe)) (defvar *ct-selz* (mkfe))
-
-(defvar *ct-gtab-flat* nil)
-
-(defun %ct-gtab-flat ()
-  "*CT-GTAB* flattened to %CT-SELECT-TAB's layout: entry i's X Y Z at 3i..3i+2."
-  (or *ct-gtab-flat*
-      (setf *ct-gtab-flat*
-            (let ((flat (make-array 48)) (tab (%ct-table)))
-              (dotimes (i 16 flat)
-                (dotimes (c 3) (setf (svref flat (+ (* 3 i) c)) (aref (aref tab i) c))))))))
-
-(defun %ct-select (digit)
-  "Constant-time read of table entry DIGIT into (*ct-selx* *ct-sely* *ct-selz*):
-scan all 16 and OR in each limb ANDed with mask = all-ones iff i = DIGIT
-(%CT-SELECT-TAB).  It used to MULTIPLY each entry by a 0/1 field flag and add:
-the same constant-time shape at 48 field multiplies a read, which on modus was a
-third of CT-MUL-G."
-  (%ct-select-tab (%ct-gtab-flat) digit *ct-selx* *ct-sely* *ct-selz*))
 
 (defvar *ct-ax* (mkfe)) (defvar *ct-ay* (mkfe)) (defvar *ct-az* (mkfe))
 (defvar *ct-sx* (mkfe)) (defvar *ct-sy* (mkfe)) (defvar *ct-sz* (mkfe))
@@ -129,24 +98,55 @@ SBCL: K becomes fixed limbs ONCE (2^256 added first so the bignum the limbs are
 peeled from has the same length for every K), then the slicing is fixnum work."
   (%ct-fe-nibbles (i->fe (+ k *ct-2^256*))))
 
+;;; THE COMB.  k*G as sum over i of n_i*16^i*G (n_i the 64 nibbles), with i = 4j + r:
+;;;   k*G = sum over r = 3..0 of 16^r * (sum over j = 0..15 of T_j[n_(4j+r)]),
+;;;   T_j[d] = d * 16^(4j) * G,
+;;; done by Horner over r: 12 doublings and 64 additions, where the plain fixed window took
+;;; 256 and 64 -- about a quarter of the group operations.  The tables are 256 affine points
+;;; (Z = 1; entry 0 the identity), public, built once at load, and read by %CT-SELECT-TAB as
+;;; the single table was: every entry scanned, so the secret nibble indexes nothing.
+
+(defvar *ct-comb* nil "16 tables in %CT-SELECT-TAB's layout, table j holding d*16^(4j)*G.")
+
+(defun %ct-comb ()
+  (or *ct-comb*
+      (setf *ct-comb*
+            (let ((tabs (make-array 16)) (zero (i->fe 0)) (one (i->fe 1)))
+              (dotimes (j 16 tabs)
+                (let ((base (secp-mul-point (expt 16 (* 4 j)) (secp-generator)))
+                      (acc *secp256k1-infinity*)
+                      (tab (make-array 48)))
+                  (setf (svref tab 0) zero (svref tab 1) one (svref tab 2) zero)   ; identity, shared
+                  (loop for d from 1 below 16 do
+                    (setq acc (secp-add-points acc base))
+                    (setf (svref tab (* 3 d)) (i->fe (secp-x acc))
+                          (svref tab (+ (* 3 d) 1)) (i->fe (secp-y acc))
+                          (svref tab (+ (* 3 d) 2)) one))
+                  (setf (svref tabs j) tab)))))))
+
 (defun %ct-mul-g-nib (nib)
-  "Constant-time digits*G for NIB, the scalar's 64 base-16 digits (index = window).
+  "Constant-time digits*G for NIB, the scalar's 64 base-16 digits (index = window),
+by the comb (*CT-COMB*).
 Returns T when the result is the point at infinity; otherwise leaves the affine
 result in *CT-RX* / *CT-RY* (FEs) and returns NIL -- so a caller whose result is
 itself secret (none today for k*G, but see %CT-MUL-POINT-NIB) never has to make it
 an integer."
   (declare (type (simple-array fixnum (64)) nib))
   (secp-init)
-  (let ((ax *ct-ax*) (ay *ct-ay*) (az *ct-az*)
+  (let ((comb (%ct-comb))
+        (ax *ct-ax*) (ay *ct-ay*) (az *ct-az*)
         (sx *ct-sx*) (sy *ct-sy*) (sz *ct-sz*))
+    (declare (type simple-vector comb))
     (i->fe! ax 0) (i->fe! ay 1) (i->fe! az 0)        ; accumulator = identity
-    (loop for w fixnum from 63 downto 0 do
-      (dotimes (i 4)                                   ; acc <- 16*acc (four doublings)
-        (ct-cadd! sx sy sz  ax ay az  ax ay az)
-        (fcopy! ax sx) (fcopy! ay sy) (fcopy! az sz))
-      (%ct-select (aref nib w))                        ; sel = nibble*G  (CT table read)
-      (ct-cadd! sx sy sz  ax ay az  *ct-selx* *ct-sely* *ct-selz*)
-      (fcopy! ax sx) (fcopy! ay sy) (fcopy! az sz))
+    (loop for r fixnum from 3 downto 0 do
+      (unless (= r 3)                                  ; acc <- 16*acc (r is public)
+        (dotimes (i 4)
+          (ct-cadd! sx sy sz  ax ay az  ax ay az)
+          (fcopy! ax sx) (fcopy! ay sy) (fcopy! az sz)))
+      (dotimes (j 16)
+        (%ct-select-tab (svref comb j) (aref nib (+ (* 4 j) r)) *ct-selx* *ct-sely* *ct-selz*)
+        (ct-cadd! sx sy sz  ax ay az  *ct-selx* *ct-sely* *ct-selz*)
+        (fcopy! ax sx) (fcopy! ay sy) (fcopy! az sz)))
     ;; projective -> affine: (X/Z, Y/Z), entirely in the FE/VOP domain so the
     ;; secret-derived coordinates never become variable-length bignums.  Z is
     ;; canonicalized first (fadd!/fsub! leave results in [0,2^256), so an infinity
@@ -391,9 +391,9 @@ an integer."
 ;;; needs this one as well — WITH-FRESH-SCRATCH alone silently does nothing for
 ;;; CT-MUL-G, which is a confusing way to find out.
 ;;;
-;;; *CT-GTAB* and *CT-B3* are NOT rebound: the table is read-only once built, so
-;;; sharing it is both safe and the point (rebinding would rebuild 16 point
-;;; multiplications per thread).  It is built eagerly below so threads never race
+;;; *CT-COMB* and *CT-B3* are NOT rebound: the tables are read-only once built, so
+;;; sharing them is both safe and the point (rebinding would rebuild 256 points
+;;; per thread).  It is built eagerly below so threads never race
 ;;; to construct it.
 ;;; ---------------------------------------------------------------------------
 
@@ -433,8 +433,7 @@ moving heap -- so in a secret scope this binds nothing."
 (defun %call-with-fresh-ct-scratch (fn)
   (with-fresh-scratch (%with-ct-buffers-only (funcall fn))))
 
-;; Build the generator table at load time, so a first concurrent call can't have
-;; two threads constructing it at once.
+;; Build the generator's comb at load time, so a first concurrent call can't have
+;; two threads constructing it at once (and a saved image carries it built).
 (secp-init)
-(%ct-table)
-(%ct-gtab-flat)
+(%ct-comb)
