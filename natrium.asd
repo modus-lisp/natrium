@@ -1,7 +1,8 @@
 ;;;; natrium.asd
 
-;;; secp256k1's limb width on modus follows the fixnum: 5x52 limbs where a fixnum is
-;;; 62 bits, 10x26 (MUL26LO/HI) where it is 31 (i386, arm32, ppc32, riscv32, 68k).
+;;; secp256k1's and Curve25519's limb widths on modus follow the fixnum: 52 or 51 bits
+;;; where a fixnum is 62 bits, 10x26 (MUL26LO/HI) where it is 31 (i386, arm32, ppc32,
+;;; riscv32, 68k).
 ;;; :IF-FEATURE is read when ASDF plans, before any source loads, so the feature is
 ;;; set here.
 #+modus
@@ -46,6 +47,19 @@
   :depends-on ("natrium/core")
   :components ((:module "src" :components ((:file "chacha20")))))   ; limb16.lisp comes with natrium/core
 
+(defsystem "natrium/x25519"
+  :description "X25519 (RFC 7748) alone, for a small board that wants a TLS key exchange
+                without the rest of natrium: the bignum reference, the constant-time
+                limb field (5x51 bits, or 10x26 where a fixnum is 31 bits) and the ladder."
+  :depends-on ("natrium/core")
+  :serial t
+  :components ((:module "src"
+                :serial t
+                :components ((:file "x25519")
+                             (:file "fe25519" :if-feature (:not :modus-limb26))
+                             (:file "fe25519-26" :if-feature :modus-limb26)
+                             (:file "x25519-ct")))))
+
 (defsystem "natrium"
   :description "A dependency-free, portable Common Lisp implementation of the
                 modern constant-time crypto suite (the NaCl/libsodium primitive
@@ -59,7 +73,7 @@
   :version "0.1.0"
   :author "ynniv"
   :license "MIT"
-  :depends-on ("natrium/core" "natrium/chacha20")
+  :depends-on ("natrium/core" "natrium/chacha20" "natrium/x25519")
   :serial t
   :components
   ((:module "src"
@@ -72,9 +86,6 @@
                  (:file "poly1305")
                  (:file "aead")
                  (:file "aes")
-                 (:file "x25519")
-                 (:file "fe25519")
-                 (:file "x25519-ct")
                  (:file "ed25519")
                  (:file "ed25519-ct")
                  ;; Noise IK over a caller-supplied DH group (no curve dependency).

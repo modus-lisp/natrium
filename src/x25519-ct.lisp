@@ -15,13 +15,13 @@
   (let* ((k (let ((c (copy-seq scalar)))              ; clamp (does not mutate input)
               (setf (aref c 0)  (logand (aref c 0) 248)
                     (aref c 31) (logior (logand (aref c 31) 127) 64))
-              (le->uint c 0 32)))
+              c))                                     ; bits read from the bytes: no bignum shift per step
          (x1 (fe25519-frombytes u-bytes))
          (x2 (fe-one)) (z2 (fe-zero))
          (x3 (fe-copy x1)) (z3 (fe-one))
          (swap 0))
     (loop for tt from 254 downto 0 do
-      (let ((kt (logand (ash k (- tt)) 1)))
+      (let ((kt (logand (ash (aref k (ash tt -3)) (- (logand tt 7))) 1)))
         (setf swap (logxor swap kt))
         (fe25519-cswap swap x2 x3)
         (fe25519-cswap swap z2 z3)
