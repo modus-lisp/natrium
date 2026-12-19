@@ -8,6 +8,10 @@
 
 (in-package #:natrium)
 
+(defvar *work-hook* nil
+  "NIL, or a function X25519 calls at each ladder step: for a machine that must tend something
+(a radio's UART) through a computation of seconds.")
+
 (defun x25519 (scalar u-bytes)
   "X25519(SCALAR, U): 32-byte little-endian SCALAR and U → the 32-byte
    little-endian u-coordinate of SCALAR*U.  Constant-time in SCALAR."
@@ -21,6 +25,7 @@
          (x3 (fe-copy x1)) (z3 (fe-one))
          (swap 0))
     (loop for tt from 254 downto 0 do
+      (when *work-hook* (funcall *work-hook*))
       (let ((kt (logand (ash (aref k (ash tt -3)) (- (logand tt 7))) 1)))
         (setf swap (logxor swap kt))
         (fe25519-cswap swap x2 x3)
