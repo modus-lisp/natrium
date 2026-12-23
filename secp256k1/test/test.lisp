@@ -150,6 +150,8 @@ those shapes when the old integer path is used (positive control)."
            "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7")
 
     (format t "== secp256k1 public keys ==~%")
+    ;; the scalar words live in fixed :FIXNUMS buffers, which no collector scans
+    (check "a scalar word is always a fixnum" (typep secp::+sw-mask+ 'fixnum) t)
     (check "1*G = generator x"
            (bytes->hex (secp:int-to-bytes32 (secp:secp-x (secp:secp-pubkey (sk 1)))))
            "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798")

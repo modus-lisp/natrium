@@ -3,7 +3,8 @@
 ;;;; The rule (see the FIXED library): a secret lives only in fixed memory.  So here
 ;;;;   - a private key is a fixed 32-byte buffer, and every entry point says so with
 ;;;;     FIXED:CHECK-FIXED -- an integer or a heap copy is refused at the boundary;
-;;;;   - scalars mod n are 8 x 32-bit words in fixed fixnum arrays ("sw"); byte
+;;;;   - scalars mod n are 8 x 32-bit words (16 x 16 where a fixnum is 31 bits: +SW-BITS+)
+;;;;     in fixed fixnum arrays ("sw"); byte
 ;;;;     conversion, add, negate, select and range checks are written once here,
 ;;;;     branch-free, and only the Montgomery multiply and inverse go through the
 ;;;;     backend's field limbs;
@@ -23,6 +24,16 @@
 ;;;; the signing functions do not exist.
 
 (in-package #:secp256k1-fast)
+
+;;; THE SCALAR WORD.  A fixed :FIXNUMS buffer may hold nothing but fixnums: the collector
+;;; neither scans nor updates it.  Where a fixnum is 31 bits a 32-bit word is a bignum -- a
+;;; copy of part of the key on the moving heap, and a pointer left dangling by the next
+;;; collection (on the PowerPC Mac about one signature in a hundred died with "#<FUNCTION>
+;;; is not of type NUMBER").  There the words are 16 bits.
+(eval-when (:compile-toplevel :load-toplevel :execute)
+(defconstant +sw-bits+ #-modus-limb26 32 #+modus-limb26 16)
+(defconstant +sw-len+ (/ 256 +sw-bits+) "Words in a scalar.")
+(defconstant +sw-mask+ (1- (ash 1 +sw-bits+))))
 
 ;;; ---------------------------------------------------------------------------
 ;;; The secret scope.
@@ -109,18 +120,20 @@ Every branch depends on bit positions only, never on the values."
           (incf got take) (incf bit take)))
       (setf (aref dst k) val))))
 
-(defun %sw->fe! (fe w) (%repack! fe +limb-bits+ w 32 256))
-(defun %fe->sw! (w fe) (%repack! w 32 fe +limb-bits+ 256))
+(defun %sw->fe! (fe w) (%repack! fe +limb-bits+ w +sw-bits+ 256))
+(defun %fe->sw! (w fe) (%repack! w +sw-bits+ fe +limb-bits+ 256))
 )
 
 ;;; ---------------------------------------------------------------------------
-;;; Scalars mod n as 8 x 32-bit words.  Every function is branch-free in the values.
+;;; Scalars mod n as +SW-LEN+ words of +SW-BITS+.  Every function is branch-free in the values.
 ;;; ---------------------------------------------------------------------------
 
 (defparameter +n-words+
-  (let ((v (make-array 8 :element-type 'fixnum)) (n #xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141))
-    (dotimes (i 8 v) (setf (aref v i) (ldb (byte 32 (* 32 i)) n)))))
+  (let ((v (make-array +sw-len+ :element-type 'fixnum)) (n #xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141))
+    (dotimes (i +sw-len+ v) (setf (aref v i) (ldb (byte +sw-bits+ (* +sw-bits+ i)) n)))))
 
+#-modus-limb26
+(progn
 (defun %sw-load! (w bytes &optional (off 0))
   "W <- the 32 big-endian bytes BYTES[OFF, OFF+32)."
   (dotimes (i 8 w)
@@ -133,26 +146,41 @@ Every branch depends on bit positions only, never on the values."
     (let ((j (+ off (- 28 (* 4 i)))) (x (aref w i)))
       (setf (aref bytes j) (ldb (byte 8 24) x) (aref bytes (+ j 1)) (ldb (byte 8 16) x)
             (aref bytes (+ j 2)) (ldb (byte 8 8) x) (aref bytes (+ j 3)) (ldb (byte 8 0) x)))))
+)
+
+#+modus-limb26
+(progn
+(defun %sw-load! (w bytes &optional (off 0))
+  "W <- the 32 big-endian bytes BYTES[OFF, OFF+32)."
+  (dotimes (i 16 w)
+    (let ((j (+ off (- 30 (* 2 i)))))
+      (setf (aref w i) (logior (ash (aref bytes j) 8) (aref bytes (+ j 1)))))))
+
+(defun %sw-store! (bytes w &optional (off 0))
+  (dotimes (i 16 bytes)
+    (let ((j (+ off (- 30 (* 2 i)))) (x (aref w i)))
+      (setf (aref bytes j) (ldb (byte 8 8) x) (aref bytes (+ j 1)) (ldb (byte 8 0) x)))))
+)
 
 (defun %sw-sub-n! (out a)
   "OUT <- A - n mod 2^256.  Returns the final borrow: 1 iff A < n."
   (let ((borrow 0))
-    (dotimes (i 8 borrow)
+    (dotimes (i +sw-len+ borrow)
       (let ((d (- (aref a i) (aref +n-words+ i) borrow)))
-        (setf (aref out i) (logand d #xFFFFFFFF)
-              borrow (logand (ash d -32) 1))))))
+        (setf (aref out i) (logand d +sw-mask+)
+              borrow (logand (ash d (- +sw-bits+)) 1))))))
 
 (defun %sw-select! (out mask a b)
-  "OUT <- A if MASK is #xFFFFFFFF, B if MASK is 0."
-  (dotimes (i 8 out)
+  "OUT <- A if MASK is +SW-MASK+, B if MASK is 0."
+  (dotimes (i +sw-len+ out)
     (setf (aref out i) (logxor (aref b i) (logand mask (logxor (aref a i) (aref b i)))))))
 
-(defun %sw-or (w) (let ((x 0)) (dotimes (i 8 x) (setf x (logior x (aref w i))))))
+(defun %sw-or (w) (let ((x 0)) (dotimes (i +sw-len+ x) (setf x (logior x (aref w i))))))
 
 (defun %sw-reduce! (w tmp)
-  "W <- W mod n, for W < 2^256 (< 2n), using TMP (8 words) as scratch."
+  "W <- W mod n, for W < 2^256 (< 2n), using TMP (a scalar's words) as scratch."
   (let* ((lt (%sw-sub-n! tmp w))             ; 1 iff W < n
-         (keep (logand (- lt) #xFFFFFFFF)))
+         (keep (logand (- lt) +sw-mask+)))
     (%sw-select! w keep w tmp)))
 
 (defun %sw-valid-key-p (w tmp)
@@ -162,26 +190,26 @@ Every branch depends on bit positions only, never on the values."
 (defun %sw-add-mod-n! (out a b tmp)
   "OUT <- A + B mod n for A, B < n."
   (let ((carry 0))
-    (dotimes (i 8)
+    (dotimes (i +sw-len+)
       (let ((s (+ (aref a i) (aref b i) carry)))
-        (setf (aref out i) (logand s #xFFFFFFFF) carry (ash s -32))))
+        (setf (aref out i) (logand s +sw-mask+) carry (ash s (- +sw-bits+)))))
     ;; keep the sum iff it did not carry out of 256 bits and is < n
     (let* ((lt (%sw-sub-n! tmp out))
-           (keep (logand (- (logand lt (logxor carry 1))) #xFFFFFFFF)))
+           (keep (logand (- (logand lt (logxor carry 1))) +sw-mask+)))
       (%sw-select! out keep out tmp))))
 
 (defun %sw-cneg! (w bit tmp)
   "W <- n - W if BIT is 1, W if BIT is 0 (for 0 < W < n)."
   (let ((borrow 0))
-    (dotimes (i 8)
+    (dotimes (i +sw-len+)
       (let ((d (- (aref +n-words+ i) (aref w i) borrow)))
-        (setf (aref tmp i) (logand d #xFFFFFFFF) borrow (logand (ash d -32) 1)))))
-  (%sw-select! w (logand (- bit) #xFFFFFFFF) tmp w))
+        (setf (aref tmp i) (logand d +sw-mask+) borrow (logand (ash d (- +sw-bits+)) 1)))))
+  (%sw-select! w (logand (- bit) +sw-mask+) tmp w))
 
 (defun %sw-nibbles! (nib w)
   "The 64 base-16 digits of W, index = window number (ct.lisp's ordering)."
   (dotimes (i 64 nib)
-    (setf (aref nib i) (logand (ash (aref w (floor i 8)) (* -4 (mod i 8))) 15))))
+    (setf (aref nib i) (logand (ash (aref w (floor i (/ +sw-bits+ 4))) (* -4 (mod i (/ +sw-bits+ 4)))) 15))))
 
 (defun %sw-mul-mod-n! (out a b)
   "OUT <- A * B mod n (constant-time Montgomery)."
@@ -213,7 +241,7 @@ Every branch depends on bit positions only, never on the values."
 (defmacro %with-key-words ((w tmp seckey) &body body)
   "Bind W to SECKEY's scalar words (fixed) and TMP to scratch words; refuse a key
 outside [1, n-1]."
-  `(gossamer:with-fixed-scratch ((,w :fixnums 8) (,tmp :fixnums 8))
+  `(gossamer:with-fixed-scratch ((,w :fixnums +sw-len+) (,tmp :fixnums +sw-len+))
      (%sw-load! ,w (%check-seckey ,seckey))
      (unless (%sw-valid-key-p ,w ,tmp) (error "invalid secp256k1 private key (0 or >= n)"))
      ,@body))
@@ -254,7 +282,7 @@ PUBLIC scalar use (SECP-MUL-POINT k (SECP-GENERATOR))."
 
 (defun seckey-valid-p (seckey)
   "True iff SECKEY (fixed 32 bytes) is in [1, n-1]."
-  (gossamer:with-fixed-scratch ((w :fixnums 8) (tmp :fixnums 8))
+  (gossamer:with-fixed-scratch ((w :fixnums +sw-len+) (tmp :fixnums +sw-len+))
     (%sw-load! w (%check-seckey seckey))
     (%sw-valid-key-p w tmp)))
 
@@ -264,7 +292,7 @@ may be a slice of a larger fixed buffer, e.g. the left half of a BIP-32 HMAC).
 Signals if TWEAK >= n or the result is 0 -- BIP-32's 'proceed with the next index'
 cases.  OUT may be SECKEY."
   (%check-seckey seckey) (gossamer:check-fixed tweak32 "secp256k1 tweak") (gossamer:check-fixed out "secp256k1 tweak result")
-  (gossamer:with-fixed-scratch ((a :fixnums 8) (b :fixnums 8) (tmp :fixnums 8))
+  (gossamer:with-fixed-scratch ((a :fixnums +sw-len+) (b :fixnums +sw-len+) (tmp :fixnums +sw-len+))
     (%sw-load! a seckey)
     (%sw-load! b tweak32 tweak-start)
     (unless (= 1 (%sw-sub-n! tmp b)) (error "secp256k1 tweak is not below n"))
@@ -286,7 +314,7 @@ operation is the same either way, so NEGATE is not visible in timing."
 may be SECKEY.  TWEAK may be secret too (e.g. a blinding factor).  Signals if TWEAK
 is 0 or >= n (the product would not be a key)."
   (%check-seckey seckey) (gossamer:check-fixed tweak32 "secp256k1 tweak") (gossamer:check-fixed out "secp256k1 tweak result")
-  (gossamer:with-fixed-scratch ((a :fixnums 8) (b :fixnums 8) (tmp :fixnums 8))
+  (gossamer:with-fixed-scratch ((a :fixnums +sw-len+) (b :fixnums +sw-len+) (tmp :fixnums +sw-len+))
     (%sw-load! a seckey)
     (%sw-load! b tweak32 tweak-start)
     (unless (%sw-valid-key-p b tmp) (error "secp256k1 multiplicative tweak is 0 or not below n"))
@@ -358,7 +386,7 @@ the nonce hashes it, and signing under a wrong one can give away the key (BIP-34
   (let ((sig (make-array 64 :element-type '(unsigned-byte 8))))
     (with-secret-scratch
       (%with-key-words (d tmp seckey)
-        (gossamer:with-fixed-scratch ((nib :fixnums 64) (k :fixnums 8) (e :fixnums 8) (s :fixnums 8)
+        (gossamer:with-fixed-scratch ((nib :fixnums 64) (k :fixnums +sw-len+) (e :fixnums +sw-len+) (s :fixnums +sw-len+)
                                    (px :octets 32) (rx :octets 32) (tb :octets 32) (ah :octets 32)
                                    (rnd :octets 32) (eb :octets 32))
           (if pub33
@@ -391,8 +419,8 @@ the nonce hashes it, and signing under a wrong one can give away the key (BIP-34
 (defun rfc6979-k-into (seckey hash32 k-words)
   "RFC 6979 §3.2 nonce for SECKEY and HASH32 into K-WORDS (fixed).  The DRBG state,
 the key and h1 are fixed buffers."
-  (gossamer:with-fixed-scratch ((kk :octets 32) (v :octets 32) (h1 :octets 32) (z :fixnums 8)
-                             (tmp :fixnums 8) (b0 :octets 1) (b1 :octets 1))
+  (gossamer:with-fixed-scratch ((kk :octets 32) (v :octets 32) (h1 :octets 32) (z :fixnums +sw-len+)
+                             (tmp :fixnums +sw-len+) (b0 :octets 1) (b1 :octets 1))
     (%sw-load! z hash32) (%sw-reduce! z tmp) (%sw-store! h1 z)    ; bits2octets
     (fill v 1) (setf (aref b1 0) 1)
     (natrium:hmac-sha256-into kk (list v b0 seckey h1) kk)
@@ -409,7 +437,7 @@ the key and h1 are fixed buffers."
 (defun rfc6979-k (seckey hash32)
   "The RFC 6979 nonce as an INTEGER -- for test vectors only: a real nonce must not
 leave fixed memory."
-  (gossamer:with-fixed-scratch ((k :fixnums 8) (b :octets 32))
+  (gossamer:with-fixed-scratch ((k :fixnums +sw-len+) (b :octets 32))
     (rfc6979-k-into (%check-seckey seckey) hash32 k)
     (%sw-store! b k)
     (bytes-to-int b)))
@@ -420,8 +448,8 @@ leave fixed memory."
   (secp-init)
   (with-secret-scratch
     (%with-key-words (d tmp seckey)
-      (gossamer:with-fixed-scratch ((nib :fixnums 64) (k :fixnums 8) (kinv :fixnums 8) (z :fixnums 8)
-                                 (r :fixnums 8) (s :fixnums 8) (rb :octets 32) (sb :octets 32))
+      (gossamer:with-fixed-scratch ((nib :fixnums 64) (k :fixnums +sw-len+) (kinv :fixnums +sw-len+) (z :fixnums +sw-len+)
+                                 (r :fixnums +sw-len+) (s :fixnums +sw-len+) (rb :octets 32) (sb :octets 32))
         (rfc6979-k-into seckey hash32 k)
         (%mul-g-words k nib)                                     ; R = k*G
         (let* ((n *secp256k1-n*)
