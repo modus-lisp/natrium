@@ -1,5 +1,15 @@
 ;;;; packages.lisp — natrium
 
+;;; WITHOUT :MODUS-LIMB26 WHERE A FIXNUM IS 31 BITS, SHA-512 WORKS IN 32-BIT HALVES -- bignums there,
+;;; stored in fixed scratch the collector neither scans nor updates (gossamer.lisp), so a collection
+;;; during a hash leaves the buffers pointing at stale memory.  natrium.asd sets the feature; a build
+;;; that loads these files without it (a board's payload) must set it first, and is told so here.
+#+(and modus (not modus-limb26))
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (when (< most-positive-fixnum (expt 2 40))
+    (error "natrium: a fixnum is 31 bits here and :MODUS-LIMB26 is not in *FEATURES*.  Loading ~\
+            natrium.asd sets it; a build without the .asd has to, before natrium's first file.")))
+
 (defpackage #:natrium
   (:use #:cl)
   (:documentation
