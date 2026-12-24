@@ -121,13 +121,15 @@ macOS has neither MADV_DONTDUMP nor MADV_WIPEONFORK."
          (let ((m (string-downcase (or (ignore-errors (machine-type)) ""))))
            (cond ((search "x86_64" m) '(9 149 28))
                  ((or (search "aarch64" m) (search "arm64" m))
-                  (if (%darwin-host-p) '(222 1020 nil) '(222 228 233)))))))
+                  (if (%darwin-host-p) '(222 1020 nil) '(222 228 233)))
+                 ((search "riscv64" m) '(222 228 233))))))   ; the generic ABI's, as aarch64
 
   (defun %no-mmap-machine-p ()
     "True on a machine known to have no entry in %ARENA-NUMBERS, whatever the system."
     (let ((m (string-downcase (or (ignore-errors (machine-type)) ""))))
       (and (plusp (length m))
-           (not (search "x86_64" m)) (not (search "aarch64" m)) (not (search "arm64" m)))))
+           (not (search "x86_64" m)) (not (search "aarch64" m)) (not (search "arm64" m))
+           (not (search "riscv64" m)))))
 
   (defun %arena-available-p ()
     ;; The init at load time can run before the image's syscall path is bound (then it
@@ -220,7 +222,8 @@ a forked child.  Returns the raw address."
 
   (defun %arena-new (kind n)
     "A fresh zeroed vector: header (N << 8) | SUBTAG, 8 bytes of padding (the free-list
-link), then the elements.  Lock held."
+link), then the elements.  Lock held.  Where a vector's elements start at 8 (riscv64) the
+padding is at the end instead and the link overlays a wiped element: acquiring zeroes it."
     (multiple-value-bind (subtag bytes)
         (ecase kind
           (:octets (values #x11 (+ 16 n)))
