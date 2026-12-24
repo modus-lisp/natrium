@@ -258,8 +258,11 @@
     ;; RANDOM-BYTES from several threads at once: every output distinct.  The
     ;; process-global DRBG had no lock, and 8 threads drawing together got dozens of
     ;; duplicate 16-byte outputs in 50 rounds on SBCL.  (modus: one DRBG per thread.)
+    ;; A Modus image for a target without threads (riscv64, arm32) names the feature too.
     #+sb-thread
-    (let ((all nil))
+    (if (not (eql 7 (ignore-errors (sb-thread:join-thread (sb-thread:make-thread (lambda () 7))))))
+     (format t "  skip  random-bytes from 8 threads at once: no threads here~%")
+     (let ((all nil))
       (dotimes (round 50)
         (let* ((go (sb-thread:make-semaphore))
                (ths (loop repeat 8
@@ -272,7 +275,7 @@
         (if (= distinct 400)
             (format t "  ok    random-bytes from 8 threads at once: all 400 distinct~%")
             (progn (incf *fails*)
-                   (format t "  FAIL  random-bytes from 8 threads at once: ~d of 400 distinct~%" distinct)))))
+                   (format t "  FAIL  random-bytes from 8 threads at once: ~d of 400 distinct~%" distinct))))))
 
     ;; ---- original ChaCha20 (64-bit counter/nonce; used by SSH) ----
     (check "chacha20-original zero vector"
